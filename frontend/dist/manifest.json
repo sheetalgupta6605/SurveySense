@@ -1,0 +1,32 @@
+{
+  "name": "SurveySense",
+  "short_name": "SurveySense",
+  "description": "Live Field Survey Management System",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6EFE5",
+  "theme_color": "#C78368",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons/surveysense.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/surveysense-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/surveysense-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["productivity", "utilities"],
+  "screenshots": []
+}
