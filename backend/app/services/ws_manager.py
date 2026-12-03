@@ -3,8 +3,20 @@ import logging
 from typing import Dict, List
 
 from fastapi import WebSocket
+from app.core.database import SessionLocal
+from app.core.deps import authenticate_ws_token
+from app.models.user import UserRole
 
 logger = logging.getLogger(__name__)
+
+
+def still_authorized(websocket: WebSocket, *, user_id: int | None = None, admin: bool = False) -> bool:
+    db = SessionLocal()
+    try:
+        user = authenticate_ws_token(getattr(websocket.state, "auth_token", ""), db)
+        return bool(user and (not admin or user.role == UserRole.ADMIN) and (user_id is None or user.id == user_id))
+    finally:
+        db.close()
 
 
 class ConnectionManager:
@@ -37,6 +49,10 @@ class ConnectionManager:
         dead: List[WebSocket] = []
         for ws in list(self.admin_map_connections):
             try:
+                if not still_authorized(ws, admin=True):
+                    await ws.close(code=4001)
+                    dead.append(ws)
+                    continue
                 await ws.send_json(payload)
             except Exception:
                 dead.append(ws)
@@ -48,6 +64,10 @@ class ConnectionManager:
         dead: List[WebSocket] = []
         for ws in conns:
             try:
+                if not still_authorized(ws, user_id=user_id):
+                    await ws.close(code=4001)
+                    dead.append(ws)
+                    continue
                 await ws.send_json(payload)
             except Exception:
                 dead.append(ws)

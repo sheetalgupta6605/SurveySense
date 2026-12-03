@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { extractErrorMessage } from "../../api/client";
@@ -40,6 +40,16 @@ export default function LoginPage({ onSwitch, onClose }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    // A directly opened login page has no earlier SurveySense page in history.
+    // Put Home behind it while preserving any protected destination for login.
+    if (!onClose && location.pathname === "/login" && window.history.state?.idx === 0) {
+      const loginUrl = `${location.pathname}${location.search}${location.hash}`;
+      navigate("/", { replace: true });
+      navigate(loginUrl, { state: location.state });
+    }
+  }, [location.key]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
@@ -57,7 +67,7 @@ export default function LoginPage({ onSwitch, onClose }) {
         requestedPath && isAuthorizedDestination(requestedPath, userData)
           ? requestedPath
           : defaultPath;
-      navigate(targetPath, { replace: true });
+      navigate(targetPath);
     } catch (err) {
       setError(extractErrorMessage(err, "Login failed."));
     } finally {

@@ -26,7 +26,7 @@ def send_email(
     email_type: str,
     dev_metadata: Optional[dict] = None,
 ) -> EmailOutbox:
-    sensitive_verification = email_type in {"email_verification", "admin_invitation", "admin_password_changed"}
+    sensitive_verification = email_type in {"email_verification", "admin_invitation", "admin_password_changed", "password_reset"}
     status_val = "failed" if sensitive_verification else "logged_dev"
     error_msg = None
 

@@ -1,7 +1,8 @@
 import { formatDateTime } from "../../utils/dateTime";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import api, { extractErrorMessage, resolveFileUrl } from "../../api/client";
+import api, { extractErrorMessage } from "../../api/client";
+import { SecureFileButton, SecureImage } from "../../components/SecureFile";
 import DashboardLayout from "../../components/DashboardLayout";
 import Modal from "../../components/Modal";
 import StatusBadge from "../../components/StatusBadge";
@@ -426,7 +427,7 @@ export default function UserManagementPage() {
       <Modal open={Boolean(viewUser)} title="Surveyor Details" onClose={() => setViewUser(null)}>
         {viewUser && (
           <div style={{ fontSize: "14px", display: "flex", flexDirection: "column", gap: "10px" }}>
-            {viewUser.profile_photo_path && <img src={resolveFileUrl(viewUser.profile_photo_path)} alt={viewUser.full_name} style={{ width: 84, height: 84, borderRadius: "12px", objectFit: "cover" }} />}
+            {viewUser.profile_photo_path && <SecureImage path={viewUser.profile_photo_path} alt={viewUser.full_name} style={{ width: 84, height: 84, borderRadius: "12px", objectFit: "cover" }} />}
             <div><strong>Full Name:</strong> {viewUser.full_name}</div>
             <div><strong>Email:</strong> {viewUser.email}</div>
             <div><strong>Phone Number:</strong> {viewUser.phone_number || "—"}</div>
@@ -436,7 +437,7 @@ export default function UserManagementPage() {
             <div><strong>Email Verified:</strong> {viewUser.is_email_verified ? "Yes" : "No"}</div>
             {viewUser.skills_experience && <div><strong>Skills / Experience:</strong> {viewUser.skills_experience}</div>}
             {viewUser.rejection_reason && <div className="alert alert-error"><strong>Rejection Reason:</strong> {viewUser.rejection_reason}</div>}
-            {viewUser.supporting_doc_path && <div><a href={resolveFileUrl(viewUser.supporting_doc_path)} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">View Supporting Document</a></div>}
+            {viewUser.supporting_doc_path && <div><SecureFileButton path={viewUser.supporting_doc_path} className="btn btn-secondary btn-sm">View Supporting Document</SecureFileButton></div>}
             <div><strong>Registered:</strong> {viewUser.created_at ? formatDateTime(viewUser.created_at) : "—"}</div>
             <div><strong>Last Login:</strong> {viewUser.last_login_at ? formatDateTime(viewUser.last_login_at) : "Never"}</div>
           </div>

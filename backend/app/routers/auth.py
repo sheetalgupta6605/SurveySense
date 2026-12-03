@@ -368,10 +368,9 @@ def resend_verification(payload: ResendVerificationRequest, db: Session = Depend
     return MessageResponse(message="Verification email sent. Please check your inbox.")
 
 
-@router.post("/forgot-password", response_model=MessageResponse)
+@router.post("/forgot-password", response_model=MessageResponse, response_model_exclude_none=True)
 def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
-    dev_hint = None
     if user and user.is_active:
         raw_token = generate_secure_token(32)
         token_row = AuthToken(
@@ -383,18 +382,15 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
         db.add(token_row)
         db.commit()
 
-        outbox = send_password_reset_email(
+        send_password_reset_email(
             db,
             recipient_email=user.email,
             full_name=user.full_name,
             raw_token=raw_token,
         )
-        if settings.ENVIRONMENT == "development":
-            dev_hint = outbox.dev_metadata
 
     return MessageResponse(
         message="If an account with that email exists, a password reset link has been sent.",
-        dev_hint=dev_hint,
     )
 
 
@@ -462,7 +458,7 @@ def get_dev_outbox(
             "subject": r.subject,
             "email_type": r.email_type,
             "status": r.status,
-            "dev_metadata": None if r.email_type in {"email_verification", "admin_invitation"} else r.dev_metadata,
+            "dev_metadata": None if r.email_type in {"email_verification", "admin_invitation", "password_reset", "admin_password_changed"} else r.dev_metadata,
             "created_at": r.created_at,
         }
         for r in rows

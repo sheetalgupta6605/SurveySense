@@ -35,6 +35,7 @@ class AssignmentRead(BaseModel):
     deadline_at: Optional[datetime] = None
     visit_target: Optional[int] = None
     response_count: Optional[int] = 0
+    viewed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
     model_config = {"from_attributes": True}

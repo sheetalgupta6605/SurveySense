@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -17,10 +17,14 @@ import {
 import api, { BACKEND_ORIGIN, extractErrorMessage } from "../../api/client";
 import DashboardLayout from "../../components/DashboardLayout";
 import { useAutoDismiss } from "../../hooks/useAutoDismiss";
+import { useAuth } from "../../context/AuthContext";
 
 const PIE_COLORS = ["#C78368", "#49372F", "#B54A3A"];
 
 export default function AnalyticsReportsPage() {
+  const { user } = useAuth();
+  const shareStorageKey = `surveySenseReportLink:${user?.id}`;
+  const shareTimer = useRef(null);
   const [surveys, setSurveys] = useState([]);
   const [selectedSurveyId, setSelectedSurveyId] = useState("");
   const [data, setData] = useState(null);
@@ -58,8 +62,14 @@ export default function AnalyticsReportsPage() {
   useEffect(() => {
     loadAnalytics(selectedSurveyId);
     setPdfPreviewUrl("");
+    clearTimeout(shareTimer.current);
     setShareUrl("");
   }, [selectedSurveyId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    try { sessionStorage.removeItem(shareStorageKey); } catch { /* Storage may be unavailable. */ }
+    return () => clearTimeout(shareTimer.current);
+  }, [shareStorageKey]);
 
   useEffect(() => {
     return () => {
@@ -110,7 +120,9 @@ export default function AnalyticsReportsPage() {
     try {
       const res = await api.post(`/admin/reports/survey/${selectedSurveyId}/share`);
       const fullUrl = `${BACKEND_ORIGIN || window.location.origin}${res.data.share_url}`;
+      clearTimeout(shareTimer.current);
       setShareUrl(fullUrl);
+      shareTimer.current = setTimeout(() => setShareUrl(""), 10000);
       if (navigator.clipboard) {
         navigator.clipboard.writeText(fullUrl).catch(() => {});
       }

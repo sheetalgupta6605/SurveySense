@@ -12,7 +12,7 @@ const api = axios.create({
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("smart_survey_token");
-  if (token) {
+  if (token && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -23,7 +23,8 @@ api.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       const url = error.config?.url || "";
-      if (!url.includes("/auth/login") && !url.includes("/auth/register")) {
+      const sentToken = error.config?.headers?.Authorization?.replace(/^Bearer\s+/i, "");
+      if (!url.includes("/auth/login") && !url.includes("/auth/register") && sentToken && sentToken === localStorage.getItem("smart_survey_token")) {
         localStorage.removeItem("smart_survey_token");
         localStorage.removeItem("smart_survey_user");
         window.dispatchEvent(new Event("smart-survey:unauthorized"));

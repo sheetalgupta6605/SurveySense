@@ -5,6 +5,8 @@ import api, { BACKEND_ORIGIN, extractErrorMessage } from "../../api/client";
 import DashboardLayout from "../../components/DashboardLayout";
 import ResponseFormPage from "./ResponseFormPage";
 import { useAutoDismiss } from "../../hooks/useAutoDismiss";
+import { queueGpsPoint, pendingGpsPoints, removeGpsPoint } from "../../utils/gpsQueue";
+import { useAuth } from "../../context/AuthContext";
 
 function buildGpsWsUrl() {
   const token = localStorage.getItem("smart_survey_token") || "";
@@ -16,6 +18,7 @@ function buildGpsWsUrl() {
 }
 
 export default function AssignmentDetailPage() {
+  const { user } = useAuth();
   const { id } = useParams();
   const [assignment, setAssignment] = useState(null);
   const [sessions, setSessions] = useState([]);
@@ -29,6 +32,13 @@ export default function AssignmentDetailPage() {
   const watchIdRef = useRef(null);
   const gpsWsRef = useRef(null);
   const sessionRef = useRef(null);
+  const reconnectRef = useRef(null);
+  const trackingRef = useRef(false);
+  const flushRef = useRef(null);
+  const queueWritesRef = useRef(Promise.resolve());
+  const gpsTimerRef = useRef(null);
+  const [gpsStatus, setGpsStatus] = useState("Waiting for GPS");
+  const [lastGpsAt, setLastGpsAt] = useState(null);
 
   const load = async () => {
     setLoading(true); setErr("");
@@ -38,6 +48,12 @@ export default function AssignmentDetailPage() {
         api.get("/surveyor/field-sessions", { params: { assignment_id: id } }),
       ]);
       setAssignment(aRes.data);
+      if (!aRes.data.viewed_at) {
+        try {
+          await api.post(`/surveyor/assignments/${id}/viewed`);
+          window.dispatchEvent(new Event("surveysense:counts-changed"));
+        } catch { /* Leave the assignment unread if the update did not reach the server. */ }
+      }
       setSessions(sRes.data);
       const active = sRes.data.find(s => s.is_active);
       setActiveSession(active || null);
@@ -48,13 +64,35 @@ export default function AssignmentDetailPage() {
 
   useEffect(() => { load(); return () => stopGPS(); }, [id]);
 
+  useEffect(() => {
+    if (!activeSession?.id) return undefined;
+    startGPS(activeSession.id);
+    return () => stopGPS();
+  }, [activeSession?.id]);
+
   const startGPS = (sessionId) => {
-    if (!navigator.geolocation) return;
-    try {
-      if (!gpsWsRef.current || gpsWsRef.current.readyState !== WebSocket.OPEN) {
-        gpsWsRef.current = new WebSocket(buildGpsWsUrl());
+    if (!navigator.geolocation) { setGpsStatus("GPS unavailable in this browser"); return; }
+    trackingRef.current = true;
+    const connect = () => {
+      if (!trackingRef.current) return;
+      try {
+        const ws = new WebSocket(buildGpsWsUrl());
+        gpsWsRef.current = ws;
+        ws.onopen = () => { setGpsStatus("Live tracking connected"); flushGps(sessionId).catch(() => {}); };
+        ws.onerror = () => setGpsStatus("Connection interrupted; retrying");
+        ws.onclose = () => {
+          if (trackingRef.current) {
+            setGpsStatus("Connection interrupted; retrying");
+            reconnectRef.current = setTimeout(connect, 3000);
+          }
+        };
+      } catch {
+        setGpsStatus("Connection interrupted; retrying");
+        reconnectRef.current = setTimeout(connect, 3000);
       }
-    } catch {}
+    };
+    connect();
+    gpsTimerRef.current = setInterval(() => flushGps(sessionId).catch(() => {}), 5000);
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         const payload = {
@@ -62,24 +100,49 @@ export default function AssignmentDetailPage() {
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
           accuracy: pos.coords.accuracy,
+          recorded_at: new Date(pos.timestamp).toISOString(),
         };
-        if (gpsWsRef.current && gpsWsRef.current.readyState === WebSocket.OPEN) {
-          gpsWsRef.current.send(JSON.stringify(payload));
-        } else {
-          api.post(`/surveyor/field-sessions/${sessionId}/location`, {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-          }).catch(() => {});
-        }
+        setLastGpsAt(new Date(pos.timestamp).toISOString());
+        const { session_id, ...point } = payload;
+        queueWritesRef.current = queueWritesRef.current.then(() => queueGpsPoint(user.id, sessionId, point));
+        queueWritesRef.current
+          .then(() => flushGps(sessionId))
+          .catch(() => setGpsStatus("GPS points are waiting to sync; check your connection and browser storage"));
       },
-      () => {},
+      (error) => setGpsStatus(error.code === 1 ? "Location permission denied; enable location access" : "GPS temporarily unavailable; waiting for a fix"),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
     );
   };
 
+  const flushGps = (sessionId) => {
+    if (flushRef.current) return flushRef.current;
+    const operation = (async () => {
+      let records;
+      while ((records = await pendingGpsPoints(user.id, sessionId)).length) for (const record of records) {
+        try {
+          await api.post(`/surveyor/field-sessions/${sessionId}/location`, record.point);
+          await removeGpsPoint(record.id);
+        } catch (error) {
+          if (error.response?.status === 422) {
+            await removeGpsPoint(record.id);
+            setGpsStatus("An unreliable GPS fix was skipped");
+            continue;
+          }
+          setGpsStatus("Offline: GPS points are queued for sync");
+          throw error;
+        }
+      }
+      if (navigator.onLine) setGpsStatus("GPS points synced");
+    })();
+    flushRef.current = operation.finally(() => { flushRef.current = null; });
+    return flushRef.current;
+  };
+
   const stopGPS = () => {
-    if (watchIdRef.current && navigator.geolocation) {
+    trackingRef.current = false;
+    if (gpsTimerRef.current) { clearInterval(gpsTimerRef.current); gpsTimerRef.current = null; }
+    if (reconnectRef.current) { clearTimeout(reconnectRef.current); reconnectRef.current = null; }
+    if (watchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
@@ -91,23 +154,20 @@ export default function AssignmentDetailPage() {
 
   const handleStartSession = async () => {
     setMsg(""); setErr("");
-    let startLat = null, startLng = null;
-    if (navigator.geolocation) {
-      try {
-        const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000 }));
-        startLat = pos.coords.latitude;
-        startLng = pos.coords.longitude;
-      } catch {}
-    }
+    if (!navigator.geolocation) { setErr("GPS is unavailable in this browser."); return; }
+    let position;
+    try {
+      position = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+    } catch { setErr("Could not get your starting location. Allow location access and try again."); return; }
     try {
       const res = await api.post("/surveyor/field-sessions", {
         assignment_id: parseInt(id),
-        start_latitude: startLat,
-        start_longitude: startLng,
+        start_latitude: position.coords.latitude,
+        start_longitude: position.coords.longitude,
+        start_accuracy: position.coords.accuracy,
       });
       setActiveSession(res.data);
       sessionRef.current = res.data;
-      startGPS(res.data.id);
       setMsg("Field session started. GPS tracking is active.");
       await load();
     } catch (e) { setErr(extractErrorMessage(e, "Failed to start field session.")); }
@@ -116,22 +176,26 @@ export default function AssignmentDetailPage() {
   const handleEndSession = async () => {
     if (!activeSession) return;
     setMsg(""); setErr("");
-    stopGPS();
-    let endLat = null, endLng = null;
+    let endLat = null, endLng = null, endAccuracy = null, endTime = null;
     if (navigator.geolocation) {
       try {
         const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 6000 }));
-        endLat = pos.coords.latitude; endLng = pos.coords.longitude;
-      } catch {}
+        endLat = pos.coords.latitude; endLng = pos.coords.longitude; endAccuracy = pos.coords.accuracy; endTime = new Date(pos.timestamp).toISOString();
+      } catch { setErr("Could not get your final location. Allow location access and try again."); return; }
     }
+    if (endLat === null || endLng === null) { setErr("GPS is unavailable. A final location is required to end fieldwork."); return; }
     try {
+      stopGPS();
+      await queueWritesRef.current;
+      await flushGps(activeSession.id);
       await api.post(`/surveyor/field-sessions/${activeSession.id}/end`,
-        endLat ? { latitude: endLat, longitude: endLng } : null);
+        { latitude: endLat, longitude: endLng, accuracy: endAccuracy, recorded_at: endTime });
+      stopGPS();
       setActiveSession(null);
       sessionRef.current = null;
       setMsg("Field session ended. GPS tracking stopped.");
       await load();
-    } catch (e) { setErr(extractErrorMessage(e, "Failed to end field session.")); }
+    } catch (e) { startGPS(activeSession.id); setErr(extractErrorMessage(e, "Could not sync GPS points. Reconnect and try ending fieldwork again.")); }
   };
 
   const handleFinalSubmission = async () => {
@@ -140,8 +204,20 @@ export default function AssignmentDetailPage() {
     }
     setMsg(""); setErr("");
     setSubmitting(true);
-    stopGPS();
     try {
+      if (activeSession) {
+        if (!navigator.geolocation) throw new Error("GPS is unavailable; end fieldwork with a final location first.");
+        const pos = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+        stopGPS();
+        try {
+          await queueWritesRef.current;
+          await flushGps(activeSession.id);
+          await api.post(`/surveyor/field-sessions/${activeSession.id}/end`, { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy, recorded_at: new Date(pos.timestamp).toISOString() });
+        } catch (error) { startGPS(activeSession.id); throw error; }
+        stopGPS();
+        setActiveSession(null);
+        sessionRef.current = null;
+      }
       await api.post(`/surveyor/assignments/${id}/submit`);
       setActiveSession(null);
       sessionRef.current = null;
@@ -230,6 +306,7 @@ export default function AssignmentDetailPage() {
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
                   <strong>Active Session #{activeSession.id}</strong>
+                  <div style={{ fontSize: "13px", color: "var(--text-secondary)" }}>{gpsStatus}{lastGpsAt ? ` · Last GPS: ${formatDateTime(lastGpsAt)}` : ""}</div>
                   <div style={{ fontSize: "13px", color: "var(--text-secondary)", marginTop: "4px" }}>
                     Started: {formatTime(activeSession.started_at)}
                     {activeSession.start_latitude && (

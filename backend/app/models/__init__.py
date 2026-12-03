@@ -9,6 +9,7 @@ from app.models.response import Response, ResponseAnswer, FieldSession, SessionL
 from app.models.team import Team, TeamMember
 from app.models.permission import UserPermission, SurveyCollaborator
 from app.models.notification import Notification
+from app.models.google_connection import GoogleConnection
 
 __all__ = [
     "User",

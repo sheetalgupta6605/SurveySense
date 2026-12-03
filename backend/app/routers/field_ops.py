@@ -1,9 +1,12 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from app.core.database import get_db
 from app.core.time_utils import as_utc
@@ -11,7 +14,7 @@ from app.core.deps import require_admin, require_approved_surveyor
 from app.models.assignment import AssignmentStatus, SurveyAssignment
 from app.models.question import QuestionType, SurveyOption, SurveyQuestion
 from app.models.response import FieldSession, Response, ResponseAnswer, SessionLocationPoint
-from app.models.survey import Survey
+from app.models.survey import Survey, SurveyStatus
 from app.models.user import User
 from app.schemas.auth import MessageResponse
 from app.schemas.response import (
@@ -27,6 +30,13 @@ from app.schemas.response import (
 )
 from app.services.activity_service import log_activity
 from app.services.file_service import ALLOWED_IMAGE_EXTENSIONS, save_uploaded_file
+from app.services.gps_service import save_location, session_details
+from app.services.ws_manager import ws_manager
+from app.services.response_filters import filtered_responses
+from app.services.excel_export import build_survey_workbook
+from app.core.time_utils import IST
+
+logger = logging.getLogger(__name__)
 
 surveyor_router = APIRouter(prefix="/surveyor", tags=["Field Operations"])
 admin_router = APIRouter(prefix="/admin", tags=["Admin Responses"])
@@ -42,6 +52,8 @@ def get_survey_questions_for_surveyor(
 ):
     survey = db.query(Survey).filter(Survey.id == survey_id).first()
     if not survey:
+        raise HTTPException(status_code=404, detail="Survey not found.")
+    if survey.status != SurveyStatus.PUBLISHED and not db.query(SurveyAssignment.id).filter(SurveyAssignment.survey_id == survey_id, SurveyAssignment.surveyor_id == surveyor.id, SurveyAssignment.status != AssignmentStatus.CANCELLED).first():
         raise HTTPException(status_code=404, detail="Survey not found.")
     questions = (
         db.query(SurveyQuestion)
@@ -70,7 +82,7 @@ def get_survey_questions_for_surveyor(
 # ─── Field Sessions ──────────────────────────────────────────────────────────
 
 @surveyor_router.post("/field-sessions", response_model=FieldSessionRead, status_code=201)
-def start_field_session(
+async def start_field_session(
     payload: FieldSessionCreate,
     surveyor: User = Depends(require_approved_surveyor),
     db: Session = Depends(get_db),
@@ -78,18 +90,19 @@ def start_field_session(
     assignment = db.query(SurveyAssignment).filter(
         SurveyAssignment.id == payload.assignment_id,
         SurveyAssignment.surveyor_id == surveyor.id,
-    ).first()
+    ).with_for_update().first()
     if not assignment:
         raise HTTPException(status_code=404, detail="Assignment not found.")
     if assignment.status in (AssignmentStatus.CANCELLED, AssignmentStatus.COMPLETED):
         raise HTTPException(status_code=400, detail=f"Cannot start session for a {assignment.status.value} assignment.")
 
-    # End any stale active sessions for this assignment
-    db.query(FieldSession).filter(
+    existing = db.query(FieldSession).filter(
         FieldSession.assignment_id == payload.assignment_id,
         FieldSession.surveyor_id == surveyor.id,
         FieldSession.is_active == True,
-    ).update({"is_active": False, "ended_at": datetime.now(timezone.utc)})
+    ).first()
+    if existing:
+        return FieldSessionRead.model_validate(existing)
 
     session = FieldSession(
         assignment_id=payload.assignment_id,
@@ -102,17 +115,20 @@ def start_field_session(
         assignment.status = AssignmentStatus.IN_PROGRESS
 
     db.add(session)
+    db.flush()
+    db.add(SessionLocationPoint(session_id=session.id, latitude=payload.start_latitude, longitude=payload.start_longitude, accuracy=payload.start_accuracy))
     db.commit()
     db.refresh(session)
 
     log_activity(db, actor_id=surveyor.id, action="field_session_started",
                  entity_type="field_session", entity_id=session.id,
                  description=f"{surveyor.full_name} started a field session for assignment #{payload.assignment_id}.")
+    await ws_manager.broadcast_location({"event": "session_changed", "session_id": session.id})
     return FieldSessionRead.model_validate(session)
 
 
 @surveyor_router.post("/field-sessions/{session_id}/end", response_model=FieldSessionRead)
-def end_field_session(
+async def end_field_session(
     session_id: int,
     location: Optional[LocationPoint] = None,
     surveyor: User = Depends(require_approved_surveyor),
@@ -125,6 +141,12 @@ def end_field_session(
     if not session:
         raise HTTPException(status_code=404, detail="Field session not found.")
 
+    if not session.is_active:
+        return FieldSessionRead.model_validate(session)
+    if not location:
+        raise HTTPException(status_code=422, detail="A final GPS location is required to end fieldwork.")
+    save_location(db, session, location)
+
     session.is_active = False
     session.ended_at = datetime.now(timezone.utc)
     if location:
@@ -136,11 +158,12 @@ def end_field_session(
     log_activity(db, actor_id=surveyor.id, action="field_session_ended",
                  entity_type="field_session", entity_id=session.id,
                  description=f"{surveyor.full_name} ended field session #{session.id}.")
+    await ws_manager.broadcast_location({"event": "session_changed", "session_id": session.id})
     return FieldSessionRead.model_validate(session)
 
 
 @surveyor_router.post("/field-sessions/{session_id}/location", response_model=MessageResponse)
-def record_location(
+async def record_location(
     session_id: int,
     point: LocationPoint,
     surveyor: User = Depends(require_approved_surveyor),
@@ -154,13 +177,9 @@ def record_location(
     if not session:
         raise HTTPException(status_code=404, detail="Active field session not found.")
 
-    db.add(SessionLocationPoint(
-        session_id=session_id,
-        latitude=point.latitude,
-        longitude=point.longitude,
-        accuracy=point.accuracy,
-    ))
-    db.commit()
+    saved, created = save_location(db, session, point)
+    if created:
+        await ws_manager.broadcast_location({"event": "session_changed", "session_id": session_id})
     return MessageResponse(message="Location recorded.")
 
 
@@ -177,10 +196,25 @@ def list_my_sessions(
     return [FieldSessionRead.model_validate(s) for s in sessions]
 
 
+@surveyor_router.get("/field-sessions/history")
+def get_my_fieldwork_history(surveyor: User = Depends(require_approved_surveyor), db: Session = Depends(get_db)):
+    sessions = (db.query(FieldSession).filter(FieldSession.surveyor_id == surveyor.id, FieldSession.is_active == False)
+                .order_by(FieldSession.started_at.desc()).all())
+    return [session_details(db, session) for session in sessions]
+
+
+@surveyor_router.get("/field-sessions/{session_id}/details")
+def get_my_session_details(session_id: int, surveyor: User = Depends(require_approved_surveyor), db: Session = Depends(get_db)):
+    session = db.query(FieldSession).filter(FieldSession.id == session_id, FieldSession.surveyor_id == surveyor.id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Field session not found.")
+    return session_details(db, session)
+
+
 # ─── Responses ───────────────────────────────────────────────────────────────
 
 @surveyor_router.post("/responses/{survey_id}", response_model=ResponseRead, status_code=201)
-def submit_response(
+async def submit_response(
     survey_id: int,
     payload: ResponseSubmit,
     surveyor: User = Depends(require_approved_surveyor),
@@ -190,10 +224,15 @@ def submit_response(
     if not survey:
         raise HTTPException(status_code=404, detail="Survey not found.")
 
+    if not payload.assignment_id or not payload.field_session_id:
+        raise HTTPException(status_code=422, detail="An assigned field session is required for a survey response.")
+
     # Duplicate prevention if sync_id provided
     if payload.sync_id:
         existing = db.query(Response).filter(Response.sync_id == payload.sync_id).first()
         if existing:
+            if existing.surveyor_id != surveyor.id or existing.survey_id != survey_id:
+                raise HTTPException(status_code=409, detail="Response identifier already in use.")
             return _build_response_read(existing, surveyor.full_name, db)
 
     # Validate assignment ownership
@@ -204,8 +243,19 @@ def submit_response(
         ).first()
         if not assignment:
             raise HTTPException(status_code=404, detail="Assignment not found.")
+        if assignment.survey_id != survey_id:
+            raise HTTPException(status_code=400, detail="Survey does not match the assignment.")
         if assignment.status == AssignmentStatus.CANCELLED:
             raise HTTPException(status_code=400, detail="Assignment is cancelled.")
+
+    if payload.field_session_id:
+        session = db.query(FieldSession).filter(
+            FieldSession.id == payload.field_session_id,
+            FieldSession.surveyor_id == surveyor.id,
+            FieldSession.assignment_id == payload.assignment_id,
+        ).first()
+        if not session:
+            raise HTTPException(status_code=404, detail="Field session not found for this assignment.")
 
     response = Response(
         survey_id=survey_id,
@@ -264,6 +314,9 @@ def submit_response(
     log_activity(db, actor_id=surveyor.id, action="response_submitted",
                  entity_type="response", entity_id=response.id,
                  description=f"{surveyor.full_name} submitted response for survey #{survey_id}.")
+
+    if response.field_session_id:
+        await ws_manager.broadcast_location({"event": "session_changed", "session_id": response.field_session_id})
 
     return _build_response_read(response, surveyor.full_name, db)
 
@@ -360,74 +413,61 @@ def _build_response_read(r: Response, surveyor_name: str, db: Session) -> Respon
 
 # ─── Admin response management ───────────────────────────────────────────────
 
+@admin_router.get("/responses/export.xlsx")
+def export_responses_excel(
+    survey_id: Optional[int] = Query(None, gt=0),
+    survey_ids: Optional[list[int]] = Query(None),
+    surveyor_id: Optional[int] = Query(None, gt=0),
+    search: Optional[str] = Query(None, max_length=255),
+    district: Optional[str] = Query(None, max_length=255),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        workbook = build_survey_workbook(db, survey_ids=survey_ids, survey_id=survey_id, surveyor_id=surveyor_id,
+                                            search=search, district=district, date_from=date_from, date_to=date_to)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Excel export failed for admin %s", admin.id)
+        raise HTTPException(status_code=500, detail="Unable to generate the Excel export. Please try again or narrow the filters.")
+
+    def stream():
+        try:
+            while chunk := workbook.read(64 * 1024):
+                yield chunk
+        finally:
+            workbook.close()
+
+    filename = f"SurveySense_Responses_{datetime.now(IST):%Y-%m-%d}.xlsx"
+    return StreamingResponse(stream(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
 @admin_router.get("/responses/grouped-by-survey", response_model=SurveyResponseGroupListResponse)
 def admin_list_responses_grouped_by_survey(
     survey_id: Optional[int] = Query(None),
     surveyor_id: Optional[int] = Query(None),
     search: Optional[str] = Query(None),
+    district: Optional[str] = Query(None),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Response)
-    if survey_id:
-        query = query.filter(Response.survey_id == survey_id)
-    if surveyor_id:
-        query = query.filter(Response.surveyor_id == surveyor_id)
-
-    rows = query.order_by(Response.submitted_at.desc()).all()
-    survey_ids = {r.survey_id for r in rows}
-    surveyor_ids = {r.surveyor_id for r in rows}
-
-    surveys_map = (
-        {s.id: s for s in db.query(Survey).filter(Survey.id.in_(survey_ids)).all()}
-        if survey_ids
-        else {}
-    )
-    users_map = (
-        {u.id: u.full_name for u in db.query(User).filter(User.id.in_(surveyor_ids)).all()}
-        if surveyor_ids
-        else {}
-    )
-
-    grouped: dict[tuple[int, int], dict] = {}
-    for r in rows:
-        sid = r.survey_id
-        uid = r.surveyor_id
-        key = (sid, uid)
-        survey_obj = surveys_map.get(sid)
-        survey_title = survey_obj.title if survey_obj else f"Survey #{sid}"
-        surveyor_name = users_map.get(uid, f"Surveyor #{uid}")
-        if key not in grouped:
-            grouped[key] = {
-                "survey_id": sid,
-                "survey_title": survey_title,
-                "surveyor_id": uid,
-                "surveyor_name": surveyor_name,
-                "surveyors": [surveyor_name],
-                "total_responses": 0,
-                "latest_submitted_at": r.submitted_at,
-            }
-        grp = grouped[key]
-        grp["total_responses"] += 1
-        if r.submitted_at > grp["latest_submitted_at"]:
-            grp["latest_submitted_at"] = r.submitted_at
-
-    items_all = list(grouped.values())
-    if search and search.strip():
-        q = search.strip().lower()
-        items_all = [
-            item
-            for item in items_all
-            if q in str(item["survey_id"])
-            or q in item["survey_title"].lower()
-            or q in item["surveyor_name"].lower()
-        ]
-
-    items_all.sort(key=lambda x: x["latest_submitted_at"], reverse=True)
+    query = filtered_responses(db, survey_id=survey_id, surveyor_id=surveyor_id, search=search, district=district, date_from=date_from, date_to=date_to)
+    rows = (query.with_entities(Response.survey_id, Survey.title, Response.surveyor_id, User.full_name,
+                                func.count(Response.id), func.max(Response.submitted_at))
+            .group_by(Response.survey_id, Survey.title, Response.surveyor_id, User.full_name)
+            .order_by(func.max(Response.submitted_at).desc()).all())
+    items_all = [SurveyResponseGroupRead(survey_id=sid, survey_title=title, surveyor_id=uid,
+                 surveyor_name=name, surveyors=[name], total_responses=count, latest_submitted_at=latest)
+                 for sid, title, uid, name, count, latest in rows]
     total = len(items_all)
 
     return SurveyResponseGroupListResponse(
-        items=[SurveyResponseGroupRead(**item) for item in items_all],
+        items=items_all,
         total=total,
         page=1,
         page_size=max(total, 1),
@@ -439,17 +479,17 @@ def admin_list_responses(
     survey_id: Optional[int] = Query(None),
     surveyor_id: Optional[int] = Query(None),
     assignment_id: Optional[int] = Query(None),
+    search: Optional[str] = Query(None),
+    district: Optional[str] = Query(None),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
     all_rows: bool = Query(False, alias="all"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=5000),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Response)
-    if survey_id:
-        query = query.filter(Response.survey_id == survey_id)
-    if surveyor_id:
-        query = query.filter(Response.surveyor_id == surveyor_id)
+    query = filtered_responses(db, survey_id=survey_id, surveyor_id=surveyor_id, search=search, district=district, date_from=date_from, date_to=date_to)
     if assignment_id:
         query = query.filter(Response.assignment_id == assignment_id)
 

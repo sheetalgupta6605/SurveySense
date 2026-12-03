@@ -16,9 +16,9 @@ class AnswerSubmit(BaseModel):
 class ResponseSubmit(BaseModel):
     assignment_id: Optional[int] = None
     field_session_id: Optional[int] = None
-    visit_latitude: Optional[float] = None
-    visit_longitude: Optional[float] = None
-    visit_accuracy: Optional[float] = None
+    visit_latitude: float = Field(..., ge=-90, le=90, allow_inf_nan=False)
+    visit_longitude: float = Field(..., ge=-180, le=180, allow_inf_nan=False)
+    visit_accuracy: Optional[float] = Field(None, ge=0, allow_inf_nan=False)
     location_description: Optional[str] = Field(None, max_length=500)
     capture_timestamp: datetime
     answers: List[AnswerSubmit] = Field(..., min_length=0)
@@ -86,14 +86,16 @@ class SurveyResponseGroupListResponse(BaseModel):
 
 class FieldSessionCreate(BaseModel):
     assignment_id: int
-    start_latitude: Optional[float] = None
-    start_longitude: Optional[float] = None
+    start_latitude: float = Field(..., ge=-90, le=90, allow_inf_nan=False)
+    start_longitude: float = Field(..., ge=-180, le=180, allow_inf_nan=False)
+    start_accuracy: Optional[float] = Field(None, ge=0, allow_inf_nan=False)
 
 
 class LocationPoint(BaseModel):
-    latitude: float
-    longitude: float
-    accuracy: Optional[float] = None
+    latitude: float = Field(..., ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(..., ge=-180, le=180, allow_inf_nan=False)
+    accuracy: Optional[float] = Field(None, ge=0, allow_inf_nan=False)
+    recorded_at: Optional[datetime] = None
 
 
 class FieldSessionRead(BaseModel):

@@ -4,6 +4,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import api, { BACKEND_ORIGIN, extractErrorMessage } from "../../api/client";
 import DashboardLayout from "../../components/DashboardLayout";
+import { enableMapArrowKeys } from "../../components/mapKeyboard";
 
 function buildWsUrl(path) {
   const token = localStorage.getItem("smart_survey_token") || "";
@@ -38,6 +39,7 @@ export default function LiveMapPage() {
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
     const map = L.map(mapContainerRef.current).setView([20.5937, 78.9629], 5);
+    enableMapArrowKeys(map);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
@@ -210,9 +212,9 @@ export default function LiveMapPage() {
             Active Field Sessions: <strong>{pins.length}</strong>
           </span>
         </div>
-        <button className="btn btn-secondary btn-sm" onClick={loadInitial}>
+        {/* <button className="btn btn-secondary btn-sm" onClick={loadInitial}>
           Refresh Active Sessions
-        </button>
+        </button> */}
       </div>
 
       {err && <div className="alert alert-error">{err}</div>}

@@ -363,8 +363,9 @@ def admin_send_password_reset(
         entity_id=user.id,
         description=f"Admin {admin.full_name} triggered password reset email for {user.email}.",
     )
-    dev_hint = outbox.dev_metadata if settings.ENVIRONMENT == "development" else None
-    return MessageResponse(message=f"Password reset email sent to {user.email}.", dev_hint=dev_hint)
+    if outbox.status != "sent":
+        raise HTTPException(status_code=503, detail="Could not send the password reset email. Please try again later.")
+    return MessageResponse(message=f"Password reset email sent to {user.email}.")
 
 
 @router.delete("/{user_id}", response_model=MessageResponse)

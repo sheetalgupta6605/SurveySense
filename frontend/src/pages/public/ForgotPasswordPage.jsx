@@ -6,7 +6,6 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
-  const [devHint, setDevHint] = useState(null);
   const [error, setError] = useState("");
 
   const handleSubmit = async (e) => {
@@ -14,11 +13,9 @@ export default function ForgotPasswordPage() {
     setLoading(true);
     setError("");
     setMessage("");
-    setDevHint(null);
     try {
       const res = await api.post("/auth/forgot-password", { email });
       setMessage(res.data.message);
-      setDevHint(res.data.dev_hint || null);
     } catch (err) {
       setError(extractErrorMessage(err, "Request failed."));
     } finally {
@@ -40,14 +37,6 @@ export default function ForgotPasswordPage() {
         {message && (
           <div className="alert alert-success">
             <div>{message}</div>
-            {devHint?.token && (
-              <div style={{ marginTop: "8px", fontSize: "13px" }}>
-                <strong>Dev Mode Reset Link:</strong>{" "}
-                <Link to={`/reset-password?token=${encodeURIComponent(devHint.token)}`}>
-                  Reset Password Now
-                </Link>
-              </div>
-            )}
           </div>
         )}
 

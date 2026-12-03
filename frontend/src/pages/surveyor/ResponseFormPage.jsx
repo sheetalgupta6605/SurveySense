@@ -30,6 +30,7 @@ function getCurrentGps() {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           acc: pos.coords.accuracy,
+          capturedAt: new Date(pos.timestamp).toISOString(),
         }),
       () => resolve(null),
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
@@ -99,7 +100,12 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, on
     setErr("");
     setSubmitting(true);
 
-    const freshCoords = (await getCurrentGps()) || gpsCoords;
+    const freshCoords = await getCurrentGps();
+    if (!freshCoords) {
+      setErr("A current GPS location is required to submit this response. Please allow location access and try again.");
+      setSubmitting(false);
+      return;
+    }
     let finalLocationDesc = locationDesc.trim();
     if (freshCoords) {
       setGpsCoords(freshCoords);
@@ -118,11 +124,11 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, on
     const payload = {
       assignment_id: assignmentId,
       field_session_id: sessionId,
-      visit_latitude: freshCoords?.lat || null,
-      visit_longitude: freshCoords?.lng || null,
-      visit_accuracy: freshCoords?.acc || null,
+      visit_latitude: freshCoords.lat,
+      visit_longitude: freshCoords.lng,
+      visit_accuracy: freshCoords.acc,
       location_description: finalLocationDesc || null,
-      capture_timestamp: new Date().toISOString(),
+      capture_timestamp: freshCoords.capturedAt,
       sync_id: `resp_${Date.now()}_${Math.random().toString(36).slice(2)}`,
       answers: (survey?.questions || []).map((q) => {
         const a = answers[q.id] || {};

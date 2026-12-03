@@ -1,5 +1,6 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { AuthProvider } from "./context/AuthContext";
+import { useLayoutEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 import LandingPage from "./pages/public/LandingPage";
@@ -15,7 +16,8 @@ import SurveyManagementPage from "./pages/admin/SurveyManagementPage";
 import SurveyBuilderWrapper from "./pages/admin/SurveyBuilderWrapper";
 import AssignmentManagementPage from "./pages/admin/AssignmentManagementPage";
 import ResponseManagementPage from "./pages/admin/ResponseManagementPage";
-import LiveMapPage from "./pages/admin/LiveMapPage";
+import LiveMapPage from "./pages/admin/LiveTrackingPage";
+import FieldworkHistoryPage from "./pages/FieldworkHistoryPage";
 import TeamsPermissionsPage from "./pages/admin/TeamsPermissionsPage";
 import AuditLogsPage from "./pages/admin/AuditLogsPage";
 import AnalyticsReportsPage from "./pages/admin/AnalyticsReportsPage";
@@ -28,10 +30,27 @@ import SurveyorSurveysPage from "./pages/surveyor/SurveyorSurveysPage";
 import SurveyorAssignmentsPage from "./pages/surveyor/SurveyorAssignmentsPage";
 import AssignmentDetailPage from "./pages/surveyor/AssignmentDetailPage";
 
+function VerifyPrivateNavigation() {
+  const location = useLocation();
+  const { verifySession, logout } = useAuth();
+  useLayoutEffect(() => {
+    const token = localStorage.getItem("smart_survey_token");
+    if (!token) return;
+    if (location.pathname === "/" || location.pathname === "/login") {
+      // Clear local credentials immediately, then revoke the server session.
+      logout();
+    } else if (location.pathname === "/admin" || location.pathname.startsWith("/admin/") || location.pathname === "/surveyor" || location.pathname.startsWith("/surveyor/")) {
+      verifySession();
+    }
+  }, [location.key]); // Check every browser history entry, including Back and Forward.
+  return null;
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <VerifyPrivateNavigation />
         <Routes>
           {/* Public routes */}
           <Route path="/" element={<LandingPage />} />
@@ -130,6 +149,7 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="/admin/fieldwork-history" element={<ProtectedRoute allowedRoles={["admin"]}><FieldworkHistoryPage /></ProtectedRoute>} />
           <Route
             path="/admin/teams"
             element={
@@ -228,6 +248,7 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="/surveyor/fieldwork-history" element={<ProtectedRoute allowedRoles={["surveyor"]} requireApproved={true}><FieldworkHistoryPage /></ProtectedRoute>} />
           <Route
             path="/surveyor/*"
             element={

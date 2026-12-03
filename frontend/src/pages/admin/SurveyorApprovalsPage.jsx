@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import api, { extractErrorMessage, resolveFileUrl } from "../../api/client";
+import api, { extractErrorMessage } from "../../api/client";
+import { SecureFileButton, SecureImage } from "../../components/SecureFile";
 import DashboardLayout from "../../components/DashboardLayout";
 import Modal from "../../components/Modal";
 import StatusBadge from "../../components/StatusBadge";
@@ -197,8 +198,8 @@ export default function SurveyorApprovalsPage() {
         {selectedUser && (
           <div style={{ display: "flex", flexDirection: "column", gap: "10px", fontSize: "14px" }}>
             {selectedUser.profile_photo_path && (
-              <img
-                src={resolveFileUrl(selectedUser.profile_photo_path)}
+              <SecureImage
+                path={selectedUser.profile_photo_path}
                 alt={selectedUser.full_name}
                 style={{ width: 84, height: 84, borderRadius: "12px", objectFit: "cover" }}
               />
@@ -216,14 +217,12 @@ export default function SurveyorApprovalsPage() {
             )}
             {selectedUser.supporting_doc_path && (
               <div>
-                <a
-                  href={resolveFileUrl(selectedUser.supporting_doc_path)}
-                  target="_blank"
-                  rel="noreferrer"
+                <SecureFileButton
+                  path={selectedUser.supporting_doc_path}
                   className="btn btn-secondary btn-sm"
                 >
                   View Supporting Document
-                </a>
+                </SecureFileButton>
               </div>
             )}
           </div>

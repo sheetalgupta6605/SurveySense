@@ -1,6 +1,6 @@
 # Smart Survey & Live Field Survey Management System
 
-A full-stack field survey platform with role-based access control, dynamic survey builder, GPS-verified field sessions, offline IndexedDB synchronization, live team tracking via WebSockets, Recharts analytics, and ReportLab PDF-only reporting.
+A full-stack field survey platform with role-based access control, dynamic survey builder, GPS-verified field sessions, offline IndexedDB synchronization, live team tracking via WebSockets, Recharts analytics, and PDF and Excel reporting.
 
 ---
 
@@ -9,7 +9,7 @@ A full-stack field survey platform with role-based access control, dynamic surve
 - **Frontend:** React, Vite, JavaScript, React Router, Axios, Recharts, Leaflet + OpenStreetMap, PWA (Service Worker + IndexedDB offline queue)
 - **Backend:** Python 3.12, FastAPI, REST + WebSockets, JWT, bcrypt
 - **Database:** MySQL 8+, SQLAlchemy, Alembic migrations
-- **Reporting:** ReportLab (**PDF-only** exports — no Excel/CSV/XLSX)
+- **Reporting:** ReportLab PDF reports and openpyxl Excel response exports
 
 ---
 
@@ -91,7 +91,7 @@ A full-stack field survey platform with role-based access control, dynamic surve
 | **Phase 1** | Authentication (JWT + bcrypt), surveyor registration & email OTP verification, admin approval/rejection, role & granular permission management, profile & activity logs |
 | **Phase 2** | Dynamic survey builder (8 question types), survey publishing, surveyor assignments, GPS-tagged field sessions, anonymous response collection, response verification, offline IndexedDB queue |
 | **Phase 3** | Field teams & membership management, survey collaborators, real-time notifications & reminders, WebSocket live surveyor tracking & admin Leaflet/OSM map |
-| **Phase 4** | Real-time MySQL-backed Recharts analytics dashboard, ReportLab PDF-only reports (inline preview, download, 7-day JWT share link, email delivery), security headers middleware |
+| **Phase 4** | Real-time MySQL-backed Recharts analytics dashboard, ReportLab PDF reports (inline preview, download, 7-day JWT share link, email delivery), security headers middleware |
 
 ---
 
@@ -101,14 +101,14 @@ A full-stack field survey platform with role-based access control, dynamic surve
 
 ---
 
-## PDF Export Policy
+## Report exports
 
-All report exports are strictly **PDF-only** generated server-side with **ReportLab** (`backend/app/services/pdf_service.py`):
+Survey reports are generated server-side with ReportLab (`backend/app/services/pdf_service.py`):
 - Inline preview: `GET /api/v1/admin/reports/survey/{survey_id}/pdf`
 - Attachment download: `GET /api/v1/admin/reports/survey/{survey_id}/pdf?download=true`
 - 7-day shareable public link: `POST /api/v1/admin/reports/survey/{survey_id}/share` → `GET /api/v1/reports/shared/{token}`
 - Email share link: `POST /api/v1/admin/reports/survey/{survey_id}/email`
-- **No Excel, CSV, or XLSX exports** are implemented. Respondent identities remain anonymous in all UI views and PDF reports.
+- Administrators can select surveys and export filtered response records from the Responses page as an Excel workbook with one worksheet per survey. Each sheet includes response location, coordinates and dynamic survey answers. Dates are shown in India time. The area/district filter searches assignment areas (or the survey target area when no assignment is recorded). Identifying details collected by survey questions appear as answers.
 
 ---
 

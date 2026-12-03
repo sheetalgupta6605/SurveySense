@@ -23,7 +23,8 @@ import {
   Users,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { resolveFileUrl } from "../api/client";
+import api from "../api/client";
+import { SecureImage } from "./SecureFile";
 import NotificationBell from "./NotificationBell";
 
 function getInitials(name) {
@@ -41,6 +42,7 @@ export default function DashboardLayout({ title, children }) {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("smart_survey_sidebar_collapsed") === "1");
   const [jumpQuery, setJumpQuery] = useState("");
   const [openMenu, setOpenMenu] = useState(null);
+  const [unseenAssignments, setUnseenAssignments] = useState(0);
   const jumpRef = useRef(null);
   const userMenuRef = useRef(null);
   const notificationRef = useRef(null);
@@ -84,6 +86,16 @@ export default function DashboardLayout({ title, children }) {
   const isAdmin = user?.role === "admin";
   const isApprovedSurveyor =
     user?.role === "surveyor" && user?.approval_status === "approved" && user?.is_email_verified;
+
+  useEffect(() => {
+    if (!isApprovedSurveyor) { setUnseenAssignments(0); return undefined; }
+    let active = true;
+    const refresh = () => api.get("/surveyor/assignments/unseen-count").then(({ data }) => { if (active) setUnseenAssignments(data.count || 0); }).catch(() => {});
+    refresh();
+    window.addEventListener("surveysense:counts-changed", refresh);
+    const timer = setInterval(refresh, 30000);
+    return () => { active = false; clearInterval(timer); window.removeEventListener("surveysense:counts-changed", refresh); };
+  }, [isApprovedSurveyor, user?.id]);
 
   const adminSections = useMemo(
     () => [
@@ -169,7 +181,7 @@ export default function DashboardLayout({ title, children }) {
         <div className="sidebar-brand">
           <div className="sidebar-brand-left">
             <div className="sidebar-brand-icon" title="SurveySense">
-              <img src="/icons/surveysense.svg" alt="" width="32" height="32" />
+              <img src="/icons/surveysense-pin.svg" alt="" width="28" height="32" />
             </div>
             <div className="sidebar-brand-text">
               <div className="sidebar-brand-title">SurveySense</div>
@@ -210,6 +222,7 @@ export default function DashboardLayout({ title, children }) {
                   >
                     <Icon size={17} />
                     <span>{item.label}</span>
+                    {item.to === "/surveyor/assignments" && unseenAssignments > 0 && <span className="sidebar-count" aria-label={`${unseenAssignments} unopened assignments`}>{unseenAssignments > 99 ? "99+" : unseenAssignments}</span>}
                   </Link>
                 );
               })}
@@ -221,8 +234,8 @@ export default function DashboardLayout({ title, children }) {
           <div className="sidebar-user-card">
             <div className="sidebar-avatar">
               {user?.profile_photo_path ? (
-                <img
-                  src={resolveFileUrl(user.profile_photo_path)}
+                <SecureImage
+                  path={user.profile_photo_path}
                   alt={user.full_name}
                   style={{ width: "100%", height: "100%", objectFit: "cover" }}
                 />
@@ -352,8 +365,8 @@ export default function DashboardLayout({ title, children }) {
               >
                 <span className="topbar-pill-avatar">
                   {user?.profile_photo_path ? (
-                    <img
-                      src={resolveFileUrl(user.profile_photo_path)}
+                    <SecureImage
+                      path={user.profile_photo_path}
                       alt={user.full_name}
                       style={{ width: "100%", height: "100%", objectFit: "cover" }}
                     />

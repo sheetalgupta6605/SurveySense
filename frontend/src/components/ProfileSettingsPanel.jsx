@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import api, { extractErrorMessage, resolveFileUrl } from "../api/client";
+import api, { extractErrorMessage } from "../api/client";
+import { SecureImage } from "./SecureFile";
 import { useAuth } from "../context/AuthContext";
 import StatusBadge from "./StatusBadge";
 import { useAutoDismiss } from "../hooks/useAutoDismiss";
@@ -180,8 +181,8 @@ export default function ProfileSettingsPanel() {
           </h3>
           <div style={{ display: "flex", alignItems: "center", gap: "16px", marginBottom: "20px" }}>
             {user?.profile_photo_path ? (
-              <img
-                src={resolveFileUrl(user.profile_photo_path)}
+              <SecureImage
+                path={user.profile_photo_path}
                 alt={user.full_name}
                 style={{ width: 64, height: 64, borderRadius: "50%", objectFit: "cover" }}
               />

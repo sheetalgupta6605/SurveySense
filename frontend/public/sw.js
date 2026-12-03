@@ -32,9 +32,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for API calls
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(networkFirst(request, false));
+  // Private API responses and uploads must never be cached or restored offline.
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/') || request.headers.has('Authorization')) {
+    event.respondWith(fetch(request).catch(() => new Response(
+      JSON.stringify({ detail: 'You are offline.' }),
+      { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }
+    )));
     return;
   }
 

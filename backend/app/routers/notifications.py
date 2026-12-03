@@ -146,7 +146,7 @@ def list_audit_logs(
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
-    user: User = Depends(require_permission(PermissionCode.AUDIT_LOGS_VIEW.value)),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     q = db.query(ActivityLog)

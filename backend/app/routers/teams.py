@@ -61,7 +61,7 @@ def _serialize_team(team: Team, db: Session) -> TeamRead:
 
 @router.get("/admin/teams", response_model=List[TeamRead])
 def list_teams(
-    user: User = Depends(require_permission(PermissionCode.TEAMS_MANAGE.value)),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     teams = db.query(Team).order_by(Team.created_at.desc()).all()
@@ -71,7 +71,7 @@ def list_teams(
 @router.post("/admin/teams", response_model=TeamRead, status_code=status.HTTP_201_CREATED)
 def create_team(
     payload: TeamCreate,
-    admin: User = Depends(require_permission(PermissionCode.TEAMS_MANAGE.value)),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     existing = db.query(Team).filter(Team.name == payload.name.strip()).first()
@@ -101,7 +101,7 @@ def create_team(
 def update_team(
     team_id: int,
     payload: TeamUpdate,
-    admin: User = Depends(require_permission(PermissionCode.TEAMS_MANAGE.value)),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     team = db.query(Team).filter(Team.id == team_id).first()
@@ -131,7 +131,7 @@ def update_team(
 @router.delete("/admin/teams/{team_id}", response_model=MessageResponse)
 def delete_team(
     team_id: int,
-    admin: User = Depends(require_permission(PermissionCode.TEAMS_MANAGE.value)),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     team = db.query(Team).filter(Team.id == team_id).first()
@@ -155,7 +155,7 @@ def delete_team(
 def add_team_member(
     team_id: int,
     payload: TeamMemberAdd,
-    admin: User = Depends(require_permission(PermissionCode.TEAMS_MANAGE.value)),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     team = db.query(Team).filter(Team.id == team_id).first()
@@ -205,7 +205,7 @@ def add_team_member(
 def remove_team_member(
     team_id: int,
     user_id: int,
-    admin: User = Depends(require_permission(PermissionCode.TEAMS_MANAGE.value)),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     team = db.query(Team).filter(Team.id == team_id).first()

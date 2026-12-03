@@ -1,5 +1,4 @@
-import { useEffect } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 function getAuthorizedHome(user) {
@@ -11,27 +10,9 @@ function getAuthorizedHome(user) {
 }
 
 export default function ProtectedRoute({ children, allowedRoles, requireApproved = false }) {
-  const { user, loading, logout } = useAuth();
+  const { user, loading } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
   const token = localStorage.getItem("smart_survey_token");
-
-  useEffect(() => {
-    if (loading || !user || !token) return undefined;
-
-    // Keep a history entry on the current protected page so Back is handled
-    // here even when the dashboard was opened directly.
-    window.history.pushState(window.history.state, "", window.location.href);
-    const handleBack = () => {
-      navigate("/", { replace: true });
-      logout();
-    };
-
-    window.addEventListener("popstate", handleBack);
-    return () => {
-      window.removeEventListener("popstate", handleBack);
-    };
-  }, [navigate, user, loading, token]);
 
   if (loading) {
     return (

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.time_utils import as_ist
-from app.core.deps import require_permission
+from app.core.deps import require_admin
 from app.models.assignment import AssignmentStatus, SurveyAssignment
 from app.models.permission import PermissionCode
 from app.models.question import QuestionType, SurveyQuestion
@@ -35,7 +35,7 @@ class EmailReportRequest(BaseModel):
 @router.get("/admin/analytics/overview")
 def get_analytics_overview(
     survey_id: Optional[int] = Query(None),
-    user: User = Depends(require_permission(PermissionCode.RESPONSES_VIEW.value)),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Real MySQL analytics aggregations for Recharts dashboards (zero hardcoded stats)."""
@@ -174,7 +174,7 @@ def get_analytics_overview(
 def export_survey_pdf(
     survey_id: int,
     download: bool = Query(False),
-    user: User = Depends(require_permission(PermissionCode.RESPONSES_VIEW.value)),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     try:
@@ -210,7 +210,7 @@ def _create_share_token(survey_id: int) -> str:
 @router.post("/admin/reports/survey/{survey_id}/share")
 def create_shareable_pdf_link(
     survey_id: int,
-    user: User = Depends(require_permission(PermissionCode.RESPONSES_VIEW.value)),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     survey = db.query(Survey).filter(Survey.id == survey_id).first()
@@ -255,7 +255,7 @@ def access_shared_pdf_report(token: str, db: Session = Depends(get_db)):
 def email_survey_pdf_report(
     survey_id: int,
     payload: EmailReportRequest,
-    user: User = Depends(require_permission(PermissionCode.RESPONSES_VIEW.value)),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     survey = db.query(Survey).filter(Survey.id == survey_id).first()

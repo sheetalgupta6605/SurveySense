@@ -47,6 +47,7 @@ def _enrich(assignment: SurveyAssignment, db: Session) -> AssignmentRead:
         deadline_at=assignment.deadline_at,
         visit_target=getattr(assignment, "visit_target", None),
         response_count=response_count,
+        viewed_at=assignment.viewed_at,
         created_at=assignment.created_at,
         updated_at=assignment.updated_at,
     )
@@ -254,6 +255,23 @@ def get_my_assignments(
         page=page,
         page_size=page_size,
     )
+
+
+@surveyor_router.get("/unseen-count")
+def get_unseen_assignment_count(surveyor: User = Depends(require_approved_surveyor), db: Session = Depends(get_db)):
+    count = db.query(SurveyAssignment).filter(SurveyAssignment.surveyor_id == surveyor.id, SurveyAssignment.viewed_at.is_(None), SurveyAssignment.status != AssignmentStatus.CANCELLED).count()
+    return {"count": count}
+
+
+@surveyor_router.post("/{assignment_id}/viewed", response_model=MessageResponse)
+def mark_assignment_viewed(assignment_id: int, surveyor: User = Depends(require_approved_surveyor), db: Session = Depends(get_db)):
+    assignment = db.query(SurveyAssignment).filter(SurveyAssignment.id == assignment_id, SurveyAssignment.surveyor_id == surveyor.id).first()
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found.")
+    if assignment.viewed_at is None:
+        assignment.viewed_at = datetime.now(timezone.utc)
+        db.commit()
+    return MessageResponse(message="Assignment marked as viewed.")
 
 
 @surveyor_router.get("/{assignment_id}", response_model=AssignmentRead)

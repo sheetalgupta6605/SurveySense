@@ -58,7 +58,7 @@ export default function SurveyorAssignmentsPage() {
               <tbody>
                 {assignments.map(a => (
                   <tr key={a.id}>
-                    <td style={{ fontWeight: 600 }}>{a.survey_title || `Survey #${a.survey_id}`}</td>
+                    <td style={{ fontWeight: 600 }}>{a.survey_title || `Survey #${a.survey_id}`} {!a.viewed_at && <span className="badge badge-info">New</span>}</td>
                     <td>{a.assigned_area}</td>
                     <td><span className={`badge ${statusColor(a.status)}`}>{a.status.replace(/_/g, " ")}</span></td>
                     <td style={{ fontSize: "13px" }}>{a.deadline_at ? formatDate(a.deadline_at) : "—"}</td>

@@ -76,7 +76,7 @@ def get_current_user(
 
     if not user.is_active:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Your account is deactivated. Please contact an administrator.",
         )
 
@@ -128,6 +128,8 @@ def require_permission(permission_code: str):
     ) -> User:
         if current_user.role == UserRole.ADMIN:
             return current_user
+        if current_user.role != UserRole.SURVEYOR or not current_user.is_email_verified or current_user.approval_status != ApprovalStatus.APPROVED:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="An approved, verified account is required.")
         perm = (
             db.query(UserPermission)
             .filter(

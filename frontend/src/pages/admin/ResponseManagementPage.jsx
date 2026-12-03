@@ -1,35 +1,58 @@
 import { formatDateTime, formatDate, formatTime, istDateKey } from "../../utils/dateTime";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import api, { extractErrorMessage } from "../../api/client";
 import DashboardLayout from "../../components/DashboardLayout";
+import { enableMapArrowKeys } from "../../components/mapKeyboard";
 
-function ResponseGpsMap({ latitude, longitude, label }) {
+function ResponseGpsMap({ responses }) {
   const containerRef = useRef(null);
+  const locations = useMemo(() => responses.filter((response) =>
+    Number.isFinite(response.visit_latitude) && Number.isFinite(response.visit_longitude) &&
+    Math.abs(response.visit_latitude) <= 90 && Math.abs(response.visit_longitude) <= 180
+  ), [responses]);
 
   useEffect(() => {
-    if (latitude == null || longitude == null || !containerRef.current) return undefined;
-
-    const map = L.map(containerRef.current, {
-      center: [latitude, longitude],
-      zoom: 15,
-    });
+    if (!locations.length || !containerRef.current) return undefined;
+    const map = L.map(containerRef.current);
+    enableMapArrowKeys(map);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
     }).addTo(map);
 
-    const marker = L.circleMarker([latitude, longitude], {
-      radius: 9,
-      fillColor: "#C78368",
-      color: "#49372F",
-      weight: 2,
-      opacity: 1,
-      fillOpacity: 0.9,
-    }).addTo(map);
-
-    marker.bindPopup(label || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`).openPopup();
+    const overlapping = new Map();
+    locations.forEach((response) => {
+      const key = `${response.visit_latitude.toFixed(7)},${response.visit_longitude.toFixed(7)}`;
+      if (!overlapping.has(key)) overlapping.set(key, []);
+      overlapping.get(key).push(response);
+    });
+    const bounds = [];
+    overlapping.forEach((group) => group.forEach((response, index) => {
+      const position = [response.visit_latitude, response.visit_longitude];
+      bounds.push(position);
+      // Offset coincident marker icons in screen pixels; their GPS coordinates stay unchanged.
+      const angle = (index / group.length) * Math.PI * 2;
+      const radius = group.length > 1 ? Math.max(18, group.length * 5) : 0;
+      const markerIcon = L.divIcon({
+        className: "field-map-icon",
+        html: '<span style="background:#927140" aria-hidden="true">R</span>',
+        iconSize: [30, 30],
+        iconAnchor: [15 - Math.round(radius * Math.cos(angle)), 15 - Math.round(radius * Math.sin(angle))],
+      });
+      const popup = document.createElement("div");
+      const heading = document.createElement("strong");
+      heading.textContent = `Response #${response.id}`;
+      popup.appendChild(heading);
+      [response.surveyor_name || `Surveyor #${response.surveyor_id}`, `Submitted: ${formatDateTime(response.submitted_at)}`, formatGpsLocation(response)].forEach((text) => {
+        const line = document.createElement("div");
+        line.textContent = text;
+        popup.appendChild(line);
+      });
+      L.marker(position, { icon: markerIcon, title: `Response #${response.id}`, keyboard: true }).addTo(map).bindPopup(popup);
+    }));
+    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
 
     const resizeTimer = setTimeout(() => {
       map.invalidateSize();
@@ -39,12 +62,12 @@ function ResponseGpsMap({ latitude, longitude, label }) {
       clearTimeout(resizeTimer);
       map.remove();
     };
-  }, [latitude, longitude, label]);
+  }, [locations]);
 
-  if (latitude == null || longitude == null) {
+  if (!locations.length) {
     return (
       <div style={{ padding: "10px 12px", borderRadius: "8px", background: "var(--ivory)", color: "var(--text-muted)", fontSize: "12.5px" }}>
-        No GPS coordinates recorded for this response.
+        No GPS coordinates were recorded for the matching responses.
       </div>
     );
   }
@@ -54,7 +77,7 @@ function ResponseGpsMap({ latitude, longitude, label }) {
       ref={containerRef}
       style={{
         width: "100%",
-        height: "200px",
+        height: "340px",
         borderRadius: "10px",
         border: "1px solid var(--border)",
         overflow: "hidden",
@@ -113,29 +136,35 @@ export default function ResponseManagementPage() {
   const [surveyGroups, setSurveyGroups] = useState([]);
   const [surveys, setSurveys] = useState([]);
   const [surveyors, setSurveyors] = useState([]);
-  const [filters, setFilters] = useState({ survey_id: "", surveyor_id: "", search: "" });
-  const [searchInput, setSearchInput] = useState("");
+  const [filters, setFilters] = useState({ survey_id: "", surveyor_id: "", district: "", date_from: "", date_to: "" });
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportSurveyIds, setExportSurveyIds] = useState([]);
+  const [selectingSurveys, setSelectingSurveys] = useState(false);
+  const loadVersion = useRef(0);
 
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [detailResponses, setDetailResponses] = useState([]);
   const [detailLoading, setDetailLoading] = useState(false);
 
   const load = async () => {
+    const requestId = ++loadVersion.current;
     setLoading(true);
     setErr("");
     try {
       const params = {};
       if (filters.survey_id) params.survey_id = filters.survey_id;
       if (filters.surveyor_id) params.surveyor_id = filters.surveyor_id;
-      if (filters.search) params.search = filters.search;
+      if (filters.district) params.district = filters.district;
+      if (filters.date_from) params.date_from = filters.date_from;
+      if (filters.date_to) params.date_to = filters.date_to;
       const res = await api.get("/admin/responses/grouped-by-survey", { params });
-      setSurveyGroups(res.data.items);
+      if (requestId === loadVersion.current) setSurveyGroups(res.data.items);
     } catch (e) {
-      setErr(extractErrorMessage(e, "Failed to load responses."));
+      if (requestId === loadVersion.current) setErr(extractErrorMessage(e, "Failed to load responses."));
     } finally {
-      setLoading(false);
+      if (requestId === loadVersion.current) setLoading(false);
     }
   };
 
@@ -146,7 +175,13 @@ export default function ResponseManagementPage() {
           api.get("/admin/surveys", { params: { page_size: 100 } }),
           api.get("/admin/users", { params: { role: "surveyor", page_size: 100 } }),
         ]);
-        setSurveys(sRes.data.items);
+        const allSurveys = [...sRes.data.items];
+        const pages = Math.ceil(sRes.data.total / 100);
+        for (let page = 2; page <= pages; page += 1) {
+          const next = await api.get("/admin/surveys", { params: { page, page_size: 100 } });
+          allSurveys.push(...next.data.items);
+        }
+        setSurveys(allSurveys);
         setSurveyors(uRes.data.items);
       } catch {
         // ignore filter bootstrap errors
@@ -157,7 +192,10 @@ export default function ResponseManagementPage() {
 
   useEffect(() => {
     load();
+    setExportSurveyIds([]);
   }, [filters]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => { loadVersion.current += 1; }, []);
 
   const handleViewGroup = async (group) => {
     setSelectedGroup(group);
@@ -168,7 +206,10 @@ export default function ResponseManagementPage() {
       const res = await api.get("/admin/responses", {
         params: {
           survey_id: group.survey_id,
-          surveyor_id: group.surveyor_id,
+          surveyor_id: filters.surveyor_id || undefined,
+          district: filters.district || undefined,
+          date_from: filters.date_from || undefined,
+          date_to: filters.date_to || undefined,
           all: true,
         },
       });
@@ -181,6 +222,52 @@ export default function ResponseManagementPage() {
   };
 
   const dateGroups = groupResponsesByDate(detailResponses);
+  const groupedSurveys = useMemo(() => {
+    const groups = new Map();
+    surveyGroups.forEach((group) => {
+      if (!groups.has(group.survey_id)) groups.set(group.survey_id, { survey_id: group.survey_id, survey_title: group.survey_title, surveyor_names: [], total_responses: 0 });
+      const survey = groups.get(group.survey_id);
+      survey.surveyor_names.push(group.surveyor_name);
+      survey.total_responses += group.total_responses;
+    });
+    return [...groups.values()];
+  }, [surveyGroups]);
+
+  const handleExport = async (surveyIds = []) => {
+    setExporting(true);
+    setErr("");
+    try {
+      const params = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
+      if (selectedGroup) {
+        params.set("survey_id", selectedGroup.survey_id);
+      }
+      surveyIds.forEach((id) => params.append("survey_ids", String(id)));
+      const response = await api.get("/admin/responses/export.xlsx", { params, responseType: "blob" });
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      const disposition = response.headers["content-disposition"] || "";
+      link.href = url;
+      link.download = disposition.match(/filename="?([^";]+)"?/)?.[1] || "SurveySense_Responses.xlsx";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      let detail;
+      if (error.response?.data instanceof Blob) {
+        try { detail = JSON.parse(await error.response.data.text()).detail; } catch { /* Use the fallback message. */ }
+      }
+      setErr(typeof detail === "string" ? detail : "Could not export responses. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportButtons = (
+    <div className="response-export-actions">
+      <button type="button" className="btn btn-primary" onClick={() => handleExport()} disabled={exporting || loading}>{exporting ? "Downloading..." : "Download Excel"}</button>
+    </div>
+  );
 
   return (
     <DashboardLayout title="Responses">
@@ -191,7 +278,7 @@ export default function ResponseManagementPage() {
           <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
             <div>
               <div style={{ fontSize: "12px", color: "var(--text-muted)", fontWeight: 600 }}>
-                Survey #{selectedGroup.survey_id} &middot; Surveyor: {selectedGroup.surveyor_name}
+                Survey #{selectedGroup.survey_id} &middot; Surveyors: {selectedGroup.surveyor_names.join(", ")}
               </div>
               <h2 style={{ fontSize: "20px", color: "var(--text-primary)", marginTop: "2px" }}>
                 {selectedGroup.survey_title}
@@ -199,11 +286,22 @@ export default function ResponseManagementPage() {
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <span className="badge badge-info">{detailResponses.length} Responses</span>
+              {exportButtons}
               <button type="button" className="btn btn-secondary" onClick={() => setSelectedGroup(null)}>
                 &larr; Back to Responses
               </button>
             </div>
           </div>
+
+          {!detailLoading && detailResponses.length > 0 && (
+            <div className="card">
+              <h3 style={{ fontSize: "16px", marginBottom: "8px" }}>Response Locations</h3>
+              <p style={{ fontSize: "13px", color: "var(--text-secondary)", marginBottom: "12px" }}>
+                {detailResponses.filter((r) => Number.isFinite(r.visit_latitude) && Number.isFinite(r.visit_longitude) && Math.abs(r.visit_latitude) <= 90 && Math.abs(r.visit_longitude) <= 180).length} of {detailResponses.length} responses have GPS coordinates. Select a marker for details.
+              </p>
+              <ResponseGpsMap responses={detailResponses} />
+            </div>
+          )}
 
           {detailLoading ? (
             <div className="card">Loading individual responses...</div>
@@ -264,12 +362,6 @@ export default function ResponseManagementPage() {
                       {r.visit_accuracy ? ` (±${r.visit_accuracy.toFixed(0)}m)` : ""}
                     </div>
 
-                    <ResponseGpsMap
-                      latitude={r.visit_latitude}
-                      longitude={r.visit_longitude}
-                      label={formatGpsLocation(r)}
-                    />
-
                     <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                       {r.answers?.map((a, idx) => (
                         <div
@@ -294,23 +386,13 @@ export default function ResponseManagementPage() {
       ) : (
         <>
           <div className="card" style={{ marginBottom: "18px" }}>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setFilters((f) => ({ ...f, search: searchInput.trim() }));
-              }}
-              style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}
+            <div className="response-filter-scroll"><form
+              onSubmit={(e) => e.preventDefault()}
+              className="response-filters"
             >
-              <input
-                className="form-control"
-                style={{ width: "240px" }}
-                placeholder="Search survey ID, title, surveyor..."
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-              />
               <select
                 className="form-control"
-                style={{ width: "220px" }}
+                aria-label="Filter by survey"
                 value={filters.survey_id}
                 onChange={(e) => setFilters((f) => ({ ...f, survey_id: e.target.value }))}
               >
@@ -323,7 +405,7 @@ export default function ResponseManagementPage() {
               </select>
               <select
                 className="form-control"
-                style={{ width: "200px" }}
+                aria-label="Filter by surveyor"
                 value={filters.surveyor_id}
                 onChange={(e) => setFilters((f) => ({ ...f, surveyor_id: e.target.value }))}
               >
@@ -334,10 +416,14 @@ export default function ResponseManagementPage() {
                   </option>
                 ))}
               </select>
-              <button type="submit" className="btn btn-secondary">
-                Search
-              </button>
-            </form>
+              <input className="form-control" placeholder="Area / district" aria-label="Area or district" title="Searches the assigned area" value={filters.district} onChange={(e) => setFilters((f) => ({ ...f, district: e.target.value }))} />
+              <label className="response-date-filter">From <input type="date" className="form-control" aria-label="From date, India time" value={filters.date_from} onChange={(e) => setFilters((f) => ({ ...f, date_from: e.target.value }))} /></label>
+              <label className="response-date-filter">To <input type="date" className="form-control" aria-label="To date, India time" value={filters.date_to} onChange={(e) => setFilters((f) => ({ ...f, date_to: e.target.value }))} /></label>
+              <div className="response-export-actions">
+                <button type="button" className="btn btn-secondary" aria-expanded={selectingSurveys} onClick={() => { setSelectingSurveys((value) => !value); setExportSurveyIds([]); }}>{selectingSurveys ? "Cancel Selection" : "Select Surveys for Excel"}</button>
+                {selectingSurveys && <button type="button" className="btn btn-primary" disabled={!exportSurveyIds.length || exporting || loading} onClick={() => handleExport(exportSurveyIds)}>{exporting ? "Downloading..." : "Download Excel"}</button>}
+              </div>
+            </form></div>
           </div>
 
           <div className="card">
@@ -350,6 +436,7 @@ export default function ResponseManagementPage() {
                 <table>
                   <thead>
                     <tr>
+                      {selectingSurveys && <th>Choose</th>}
                       <th>Survey ID</th>
                       <th>Survey Title</th>
                       <th>Surveyor</th>
@@ -358,11 +445,12 @@ export default function ResponseManagementPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {surveyGroups.map((g) => (
-                      <tr key={`${g.survey_id}_${g.surveyor_id}`}>
+                    {groupedSurveys.map((g) => (
+                      <tr key={g.survey_id}>
+                        {selectingSurveys && <td><input type="checkbox" aria-label={`Select ${g.survey_title} for Excel`} checked={exportSurveyIds.includes(g.survey_id)} onChange={(event) => setExportSurveyIds((ids) => event.target.checked ? [...ids, g.survey_id] : ids.filter((id) => id !== g.survey_id))} /></td>}
                         <td style={{ fontWeight: 600 }}>#{g.survey_id}</td>
                         <td style={{ fontWeight: 600 }}>{g.survey_title}</td>
-                        <td style={{ fontSize: "13px" }}>{g.surveyor_name}</td>
+                        <td style={{ fontSize: "13px" }}>{g.surveyor_names.join(", ")}</td>
                         <td>
                           <span className="badge badge-info">{g.total_responses}</span>
                         </td>

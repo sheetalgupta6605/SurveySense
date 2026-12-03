@@ -32,9 +32,15 @@ export default function NotificationBell({ open, onToggle }) {
 
     let ws;
     let pingTimer;
+    let reconnectTimer;
+    let stopped = false;
+    const connect = () => {
+    if (stopped) return;
     try {
       ws = new WebSocket(buildNotifWsUrl());
       ws.onopen = () => {
+        loadNotifications();
+        window.dispatchEvent(new Event("surveysense:counts-changed"));
         pingTimer = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) ws.send("ping");
         }, 30000);
@@ -44,20 +50,26 @@ export default function NotificationBell({ open, onToggle }) {
         try {
           const msg = JSON.parse(e.data);
           if (msg.event === "notification") {
-            setItems((prev) => [{ ...msg, is_read: false }, ...prev].slice(0, 20));
-            setUnread((u) => u + 1);
+            loadNotifications();
+            window.dispatchEvent(new Event("surveysense:counts-changed"));
           }
         } catch {
           // ignore
         }
       };
+      ws.onclose = () => { clearInterval(pingTimer); if (!stopped) reconnectTimer = setTimeout(connect, 3000); };
+      ws.onerror = () => ws.close();
     } catch {
-      // fallback polling
+      if (!stopped) reconnectTimer = setTimeout(connect, 3000);
     }
+    };
+    connect();
 
     const poll = setInterval(loadNotifications, 60000);
     return () => {
+      stopped = true;
       clearInterval(poll);
+      clearTimeout(reconnectTimer);
       if (pingTimer) clearInterval(pingTimer);
       if (ws) ws.close();
     };
@@ -66,8 +78,7 @@ export default function NotificationBell({ open, onToggle }) {
   const markRead = async (id) => {
     try {
       await api.patch(`/notifications/${id}/read`);
-      setItems((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
-      setUnread((u) => Math.max(0, u - 1));
+      await loadNotifications();
     } catch {
       // ignore
     }
@@ -149,6 +160,9 @@ export default function NotificationBell({ open, onToggle }) {
                 <div
                   key={n.id}
                   onClick={() => !n.is_read && markRead(n.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(event) => { if (!n.is_read && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); markRead(n.id); } }}
                   style={{
                     padding: "8px 10px",
                     borderRadius: "8px",

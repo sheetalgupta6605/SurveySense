@@ -2,10 +2,11 @@ from datetime import datetime, timezone
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal, get_db
-from app.core.deps import authenticate_ws_token, require_permission
+from app.core.deps import authenticate_ws_token, require_admin
 from app.models.assignment import SurveyAssignment
 from app.models.permission import PermissionCode, UserPermission
 from app.models.response import FieldSession, SessionLocationPoint
@@ -13,6 +14,8 @@ from app.models.survey import Survey
 from app.models.user import ApprovalStatus, User, UserRole
 from app.schemas.phase3 import LiveSurveyorPin, LiveTrailPoint
 from app.services.ws_manager import ws_manager
+from app.schemas.response import LocationPoint
+from app.services.gps_service import save_location, session_details
 
 router = APIRouter(tags=["Live Map & WebSockets"])
 
@@ -25,21 +28,14 @@ async def ws_live_map(websocket: WebSocket, token: str = Query(...)):
         if not user:
             await websocket.close(code=4001)
             return
-        allowed = user.role == UserRole.ADMIN or (
-            db.query(UserPermission)
-            .filter(
-                UserPermission.user_id == user.id,
-                UserPermission.permission_code == PermissionCode.LIVE_MAP_VIEW.value,
-            )
-            .first()
-            is not None
-        )
+        allowed = user.role == UserRole.ADMIN
         if not allowed:
             await websocket.close(code=4003)
             return
     finally:
         db.close()
 
+    websocket.state.auth_token = token
     await ws_manager.connect_admin_map(websocket)
     try:
         while True:
@@ -84,6 +80,10 @@ async def ws_surveyor_gps(websocket: WebSocket, token: str = Query(...)):
 
             db = SessionLocal()
             try:
+                current = authenticate_ws_token(token, db)
+                if not current or current.id != surveyor_id or current.role != UserRole.SURVEYOR or current.approval_status != ApprovalStatus.APPROVED or not current.is_email_verified:
+                    await websocket.close(code=4003)
+                    return
                 session = (
                     db.query(FieldSession)
                     .filter(
@@ -97,15 +97,12 @@ async def ws_surveyor_gps(websocket: WebSocket, token: str = Query(...)):
                     await websocket.send_json({"error": "Active field session not found"})
                     continue
 
-                pt = SessionLocationPoint(
-                    session_id=session.id,
-                    latitude=float(lat),
-                    longitude=float(lng),
-                    accuracy=float(acc) if acc is not None else None,
-                )
-                db.add(pt)
-                db.commit()
-                db.refresh(pt)
+                try:
+                    point = LocationPoint.model_validate({"latitude": lat, "longitude": lng, "accuracy": acc, "recorded_at": data.get("recorded_at")})
+                    pt, created = save_location(db, session, point)
+                except (ValidationError, HTTPException, ValueError, TypeError):
+                    await websocket.send_json({"error": "GPS fix was invalid or unreliable."})
+                    continue
 
                 assignment = (
                     db.query(SurveyAssignment)
@@ -154,6 +151,7 @@ async def ws_notifications(websocket: WebSocket, token: str = Query(...)):
     finally:
         db.close()
 
+    websocket.state.auth_token = token
     await ws_manager.connect_user(user_id, websocket)
     try:
         while True:
@@ -166,7 +164,7 @@ async def ws_notifications(websocket: WebSocket, token: str = Query(...)):
 
 @router.get("/admin/live-map", response_model=List[LiveSurveyorPin])
 def get_live_map_pins(
-    user: User = Depends(require_permission(PermissionCode.LIVE_MAP_VIEW.value)),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Return all active field sessions with their real latest GPS point & recent trail."""
@@ -222,10 +220,27 @@ def get_live_map_pins(
     return pins
 
 
+@router.get("/admin/live-map/sessions")
+def list_tracking_sessions(active_only: bool = False, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    query = db.query(FieldSession)
+    if active_only:
+        query = query.filter(FieldSession.is_active == True)
+    sessions = query.order_by(FieldSession.started_at.desc()).all()
+    return [session_details(db, session) for session in sessions]
+
+
+@router.get("/admin/live-map/sessions/{session_id}/details")
+def get_tracking_session(session_id: int, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    session = db.get(FieldSession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Field session not found.")
+    return session_details(db, session)
+
+
 @router.get("/admin/live-map/sessions/{session_id}/trail", response_model=List[LiveTrailPoint])
 def get_session_trail(
     session_id: int,
-    user: User = Depends(require_permission(PermissionCode.LIVE_MAP_VIEW.value)),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     session = db.query(FieldSession).filter(FieldSession.id == session_id).first()
