@@ -186,11 +186,16 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [
-            origin.strip()
-            for origin in self.CORS_ORIGINS.split(",")
-            if origin.strip()
-        ]
+        # The deployed SurveySense frontend is trusted in addition to explicitly
+        # configured origins. Match exact origins; never allow arbitrary sites.
+        origins = [origin.strip().rstrip("/") for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        frontend = self.FRONTEND_URL.strip().rstrip("/")
+        if frontend and frontend not in origins:
+            origins.append(frontend)
+        deployed_frontend = "https://surveysense-frontend.onrender.com"
+        if deployed_frontend not in origins:
+            origins.append(deployed_frontend)
+        return origins
 
     @property
     def upload_path(self) -> Path:
