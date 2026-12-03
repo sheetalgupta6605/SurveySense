@@ -1,7 +1,9 @@
 import api, { BACKEND_ORIGIN } from "../api/client";
 
 function socketUrl(path) {
-  const base = new URL(BACKEND_ORIGIN || api.defaults.baseURL || "/api/v1", window.location.origin);
+  const apiBase = api.defaults.baseURL || "/api/v1";
+  const socketBase = /^https?:\/\//i.test(apiBase) ? apiBase : (BACKEND_ORIGIN || apiBase);
+  const base = new URL(socketBase, window.location.origin);
   base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
   base.pathname = `/api/v1${path}`;
   base.search = "";
