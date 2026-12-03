@@ -43,14 +43,43 @@ def save_location(db: Session, session: FieldSession, point):
     return saved, True
 
 
-def session_details(db: Session, session: FieldSession):
-    assignment = db.get(SurveyAssignment, session.assignment_id)
-    survey = db.get(Survey, assignment.survey_id) if assignment else None
-    surveyor = db.get(User, session.surveyor_id)
-    points = (db.query(SessionLocationPoint).filter_by(session_id=session.id)
-              .order_by(SessionLocationPoint.recorded_at, SessionLocationPoint.id).all())
-    responses = (db.query(Response).filter_by(field_session_id=session.id)
-                 .order_by(Response.capture_timestamp, Response.id).all())
+def session_details_many(db: Session, sessions):
+    """Load related session data in batches so live updates do not issue queries per session."""
+    from collections import defaultdict
+    if not sessions:
+        return []
+    session_ids = [session.id for session in sessions]
+    assignment_ids = {session.assignment_id for session in sessions}
+    user_ids = {session.surveyor_id for session in sessions}
+    assignments = {row.id: row for row in db.query(SurveyAssignment).filter(SurveyAssignment.id.in_(assignment_ids)).all()}
+    survey_ids = {row.survey_id for row in assignments.values()}
+    surveys = {row.id: row for row in db.query(Survey).filter(Survey.id.in_(survey_ids)).all()}
+    users = {row.id: row for row in db.query(User).filter(User.id.in_(user_ids)).all()}
+    points_by_session, responses_by_session = defaultdict(list), defaultdict(list)
+    for row in db.query(SessionLocationPoint).filter(SessionLocationPoint.session_id.in_(session_ids)).order_by(SessionLocationPoint.session_id, SessionLocationPoint.recorded_at, SessionLocationPoint.id):
+        points_by_session[row.session_id].append(row)
+    for row in db.query(Response).filter(Response.field_session_id.in_(session_ids)).order_by(Response.field_session_id, Response.capture_timestamp, Response.id):
+        responses_by_session[row.field_session_id].append(row)
+    data = (assignments, surveys, users, points_by_session, responses_by_session)
+    return [session_details(db, session, preloaded=data) for session in sessions]
+
+
+def session_details(db: Session, session: FieldSession, *, preloaded=None):
+    if preloaded is None:
+        assignment = db.get(SurveyAssignment, session.assignment_id)
+        survey = db.get(Survey, assignment.survey_id) if assignment else None
+        surveyor = db.get(User, session.surveyor_id)
+        points = (db.query(SessionLocationPoint).filter_by(session_id=session.id)
+                  .order_by(SessionLocationPoint.recorded_at, SessionLocationPoint.id).all())
+        responses = (db.query(Response).filter_by(field_session_id=session.id)
+                     .order_by(Response.capture_timestamp, Response.id).all())
+    else:
+        assignments, surveys, users, points_by_session, responses_by_session = preloaded
+        assignment = assignments.get(session.assignment_id)
+        survey = surveys.get(assignment.survey_id) if assignment else None
+        surveyor = users.get(session.surveyor_id)
+        points = points_by_session.get(session.id, [])
+        responses = responses_by_session.get(session.id, [])
     route = [{"latitude": p.latitude, "longitude": p.longitude, "accuracy": p.accuracy, "recorded_at": p.recorded_at} for p in points]
     total = sum(distance_m(a.latitude, a.longitude, b.latitude, b.longitude) for a, b in zip(points, points[1:]))
     last = points[-1] if points else None

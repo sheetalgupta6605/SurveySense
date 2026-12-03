@@ -15,7 +15,7 @@ from app.models.user import ApprovalStatus, User, UserRole
 from app.schemas.phase3 import LiveSurveyorPin, LiveTrailPoint
 from app.services.ws_manager import ws_manager
 from app.schemas.response import LocationPoint
-from app.services.gps_service import save_location, session_details
+from app.services.gps_service import save_location, session_details, session_details_many
 
 router = APIRouter(tags=["Live Map & WebSockets"])
 
@@ -226,7 +226,7 @@ def list_tracking_sessions(active_only: bool = False, user: User = Depends(requi
     if active_only:
         query = query.filter(FieldSession.is_active == True)
     sessions = query.order_by(FieldSession.started_at.desc()).all()
-    return [session_details(db, session) for session in sessions]
+    return session_details_many(db, sessions)
 
 
 @router.get("/admin/live-map/sessions/{session_id}/details")

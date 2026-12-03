@@ -179,7 +179,7 @@ async def record_location(
 
     saved, created = save_location(db, session, point)
     if created:
-        await ws_manager.broadcast_location({"event": "session_changed", "session_id": session_id})
+        await ws_manager.broadcast_location({"event": "location_update", "session_id": session_id})
     return MessageResponse(message="Location recorded.")
 
 

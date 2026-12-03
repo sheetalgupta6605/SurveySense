@@ -86,9 +86,11 @@ def get_analytics_overview(
 
     # Surveyor performance
     perf_map = {}
+    surveyor_ids = {a.surveyor_id for a in assignments} | {r.surveyor_id for r in responses}
+    surveyors = {u.id: u for u in db.query(User).filter(User.id.in_(surveyor_ids)).all()} if surveyor_ids else {}
     for a in assignments:
         if a.surveyor_id not in perf_map:
-            u = db.query(User).filter(User.id == a.surveyor_id).first()
+            u = surveyors.get(a.surveyor_id)
             perf_map[a.surveyor_id] = {
                 "surveyor_id": a.surveyor_id,
                 "surveyor_name": u.full_name if u else f"User #{a.surveyor_id}",
@@ -99,7 +101,7 @@ def get_analytics_overview(
 
     for r in responses:
         if r.surveyor_id not in perf_map:
-            u = db.query(User).filter(User.id == r.surveyor_id).first()
+            u = surveyors.get(r.surveyor_id)
             perf_map[r.surveyor_id] = {
                 "surveyor_id": r.surveyor_id,
                 "surveyor_name": u.full_name if u else f"User #{r.surveyor_id}",
@@ -123,8 +125,11 @@ def get_analytics_overview(
             if resp_ids
             else []
         )
+        answers_by_question = defaultdict(list)
+        for answer in answers:
+            answers_by_question[answer.question_id].append(answer)
         for q in questions:
-            qa = [a for a in answers if a.question_id == q.id]
+            qa = answers_by_question.get(q.id, [])
             actual_qa = [a for a in qa if not a.is_skipped]
             skipped_count = sum(1 for a in qa if a.is_skipped)
             entry = {
