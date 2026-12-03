@@ -1200,3 +1200,5 @@ tr:last-child td {
     scroll-behavior: auto !important;
   }
 }
+
+.offline-response-banner { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--soft-mint); color: var(--text-primary); font-size: 13px; }

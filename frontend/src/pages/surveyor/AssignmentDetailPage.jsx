@@ -7,6 +7,7 @@ import ResponseFormPage from "./ResponseFormPage";
 import { useAutoDismiss } from "../../hooks/useAutoDismiss";
 import { queueGpsPoint, pendingGpsPoints, removeGpsPoint } from "../../utils/gpsQueue";
 import { useAuth } from "../../context/AuthContext";
+import { cacheSurveyQuestions, getPendingResponses } from "../../utils/offlineStorage";
 
 function buildGpsWsUrl() {
   const token = localStorage.getItem("smart_survey_token") || "";
@@ -41,14 +42,19 @@ export default function AssignmentDetailPage() {
   const [lastGpsAt, setLastGpsAt] = useState(null);
   const [recentGpsFix, setRecentGpsFix] = useState(null);
 
-  const load = async () => {
-    setLoading(true); setErr("");
+  const load = async (silent = false) => {
+    if (!silent) setLoading(true);
+    setErr("");
     try {
       const [aRes, sRes] = await Promise.all([
         api.get(`/surveyor/assignments/${id}`),
         api.get("/surveyor/field-sessions", { params: { assignment_id: id } }),
       ]);
       setAssignment(aRes.data);
+      if (sRes.data.some((session) => session.is_active)) {
+        api.get(`/surveyor/surveys/${aRes.data.survey_id}/questions`)
+          .then(({ data }) => cacheSurveyQuestions(user.id, aRes.data.survey_id, data)).catch(() => {});
+      }
       if (!aRes.data.viewed_at) {
         try {
           await api.post(`/surveyor/assignments/${id}/viewed`);
@@ -60,10 +66,15 @@ export default function AssignmentDetailPage() {
       setActiveSession(active || null);
       sessionRef.current = active || null;
     } catch (e) { setErr(extractErrorMessage(e, "Failed to load assignment.")); }
-    finally { setLoading(false); }
+    finally { if (!silent) setLoading(false); }
   };
 
-  useEffect(() => { load(); return () => stopGPS(); }, [id]);
+  useEffect(() => {
+    load();
+    const onResponsesSynced = () => load(true);
+    window.addEventListener("surveysense:responses-synced", onResponsesSynced);
+    return () => { window.removeEventListener("surveysense:responses-synced", onResponsesSynced); stopGPS(); };
+  }, [id]);
 
   useEffect(() => {
     if (!activeSession?.id) return undefined;
@@ -207,6 +218,10 @@ export default function AssignmentDetailPage() {
     setMsg(""); setErr("");
     setSubmitting(true);
     try {
+      const pending = await getPendingResponses(user.id);
+      if (pending.some((response) => String(response.assignment_id) === String(id))) {
+        throw new Error("Sync your saved offline responses before final submission.");
+      }
       if (activeSession) {
         if (!navigator.geolocation) throw new Error("GPS is unavailable; end fieldwork with a final location first.");
         const pos = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
@@ -331,7 +346,7 @@ export default function AssignmentDetailPage() {
               surveyId={assignment.survey_id}
               sessionId={activeSession.id}
             recentGpsFix={recentGpsFix}
-              onDone={async () => { setShowForm(false); setMsg("Response saved."); await load(); }}
+              onDone={async ({ offline } = {}) => { setShowForm(false); setMsg(offline ? "Saved offline. This response will sync when you reconnect." : "Response saved."); if (!offline) await load(); }}
               onCancel={() => setShowForm(false)}
             />
           )}

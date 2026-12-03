@@ -27,6 +27,7 @@ import { useAuth } from "../context/AuthContext";
 import api from "../api/client";
 import { SecureImage } from "./SecureFile";
 import NotificationBell from "./NotificationBell";
+import OfflineSyncBanner from "./OfflineSyncBanner";
 
 function getInitials(name) {
   if (!name) return "SS";
@@ -416,7 +417,7 @@ export default function DashboardLayout({ title, children }) {
           </div>
         </header>
 
-        <main className="page-content">{children}</main>
+        <main className="page-content">{user?.role === "surveyor" && <OfflineSyncBanner />}{children}</main>
       </div>
     </div>
   );

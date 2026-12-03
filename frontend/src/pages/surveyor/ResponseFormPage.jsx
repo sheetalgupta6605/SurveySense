@@ -1,5 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import api, { extractErrorMessage } from "../../api/client";
+import { useAuth } from "../../context/AuthContext";
+import { cacheSurveyQuestions, getCachedSurveyQuestions, saveOfflineResponse } from "../../utils/offlineStorage";
 
 async function reverseGeocode(lat, lng) {
   try {
@@ -40,6 +42,7 @@ async function getCurrentGps(recentFix = null) {
 }
 
 export default function ResponseFormPage({ surveyId, assignmentId, sessionId, recentGpsFix, onDone, onCancel }) {
+  const { user } = useAuth();
   const [survey, setSurvey] = useState(null);
   const [answers, setAnswers] = useState({});
   const [loading, setLoading] = useState(true);
@@ -55,8 +58,13 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, re
       try {
         const res = await api.get(`/surveyor/surveys/${surveyId}/questions`);
         setSurvey(res.data);
+        cacheSurveyQuestions(user.id, surveyId, res.data).catch(() => {});
       } catch (e) {
-        setErr(extractErrorMessage(e, "Failed to load survey questions."));
+        if (!e.response || e.response.status >= 500) {
+          const cached = await getCachedSurveyQuestions(user.id, surveyId).catch(() => null);
+          if (cached) { setSurvey(cached); return; }
+        }
+        setErr(extractErrorMessage(e, "Survey questions are unavailable. Open this assignment online first."));
       } finally {
         setLoading(false);
       }
@@ -158,10 +166,21 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, re
     };
 
     try {
+      if (!navigator.onLine) throw Object.assign(new Error("Offline"), { offline: true });
       await api.post(`/surveyor/responses/${surveyId}`, payload);
-      onDone();
+      onDone({ offline: false });
     } catch (e) {
-      setErr(extractErrorMessage(e, "Failed to submit response."));
+      if (e.offline || !e.response || e.response.status >= 500) {
+        try {
+          await saveOfflineResponse({ ...payload, surveyId, ownerId: user.id });
+          window.dispatchEvent(new Event("surveysense:offline-response-saved"));
+          onDone({ offline: true });
+        } catch {
+          setErr("Could not save this response on your device. Keep this form open and try again.");
+        }
+      } else {
+        setErr(extractErrorMessage(e, "Failed to submit response."));
+      }
     } finally {
       setSubmitting(false);
     }

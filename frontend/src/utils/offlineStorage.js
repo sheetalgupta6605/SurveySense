@@ -1,128 +1,61 @@
-/**
- * offlineStorage.js
- * IndexedDB helpers for storing survey responses when offline.
- * DB: smart_survey_offline  |  Store: pending_responses
- */
+/** Offline response queue and question cache, scoped to the signed-in surveyor. */
+const DB_NAME = "smart_survey_offline";
+const DB_VERSION = 2;
+const RESPONSES = "pending_responses";
+const SURVEYS = "survey_question_cache";
 
-const DB_NAME = 'smart_survey_offline';
-const DB_VERSION = 1;
-const STORE_NAME = 'pending_responses';
-
-/** Open (or create) the IndexedDB database */
 function openDB() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-
-    req.onupgradeneeded = (event) => {
-      const db = event.target.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, {
-          keyPath: 'localId',
-          autoIncrement: true,
-        });
-        store.createIndex('sync_id', 'sync_id', { unique: true });
-        store.createIndex('synced', 'synced', { unique: false });
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(RESPONSES)) {
+        const store = db.createObjectStore(RESPONSES, { keyPath: "localId", autoIncrement: true });
+        store.createIndex("sync_id", "sync_id", { unique: true });
+        store.createIndex("synced", "synced", { unique: false });
       }
+      if (!db.objectStoreNames.contains(SURVEYS)) db.createObjectStore(SURVEYS, { keyPath: ["ownerId", "surveyId"] });
     };
-
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Offline storage is blocked by another tab."));
   });
 }
 
-/**
- * Save a response payload to IndexedDB for later sync.
- * @param {Object} payload – the full response body that would be POSTed to the backend
- * @returns {Promise<number>} the auto-generated localId
- */
-export async function saveOfflineResponse(payload) {
+async function transact(storeName, mode, action) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const record = { ...payload, synced: 0, savedAt: new Date().toISOString() };
-    const req = store.add(record);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    const tx = db.transaction(storeName, mode);
+    const request = action(tx.objectStore(storeName));
+    tx.oncomplete = () => { db.close(); resolve(request.result); };
+    tx.onerror = () => { db.close(); reject(tx.error || request.error); };
+    tx.onabort = () => { db.close(); reject(tx.error || new Error("Offline storage failed.")); };
   });
 }
 
-/**
- * Retrieve all pending (un-synced) responses.
- * @returns {Promise<Array>}
- */
-export async function getPendingResponses() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const index = store.index('synced');
-    const req = index.getAll(0); // synced === 0
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+export function saveOfflineResponse({ ownerId, surveyId, ...payload }) {
+  if (!ownerId || !surveyId || !payload.sync_id) return Promise.reject(new Error("Missing response ownership or identifier."));
+  return transact(RESPONSES, "readwrite", (store) => store.add({ ...payload, ownerId, surveyId, synced: 0, savedAt: new Date().toISOString() }));
 }
 
-/**
- * Mark a locally-stored response as synced so it won't be re-uploaded.
- * @param {number} localId – the auto-increment key returned by saveOfflineResponse
- */
-export async function markResponseSynced(localId) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const getReq = store.get(localId);
-    getReq.onsuccess = () => {
-      const record = getReq.result;
-      if (!record) return resolve(); // already gone
-      record.synced = 1;
-      record.syncedAt = new Date().toISOString();
-      const putReq = store.put(record);
-      putReq.onsuccess = () => resolve();
-      putReq.onerror = () => reject(putReq.error);
-    };
-    getReq.onerror = () => reject(getReq.error);
-  });
+export async function getPendingResponses(ownerId) {
+  if (!ownerId) return [];
+  const rows = await transact(RESPONSES, "readonly", (store) => store.index("synced").getAll(0));
+  // Older unowned records remain untouched rather than being sent as another user.
+  return rows.filter((row) => String(row.ownerId) === String(ownerId)).sort((a, b) => a.localId - b.localId);
 }
 
-/**
- * Delete all records that have already been synced (housekeeping).
- * @returns {Promise<number>} count of records deleted
- */
-export async function clearSyncedResponses() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const index = store.index('synced');
-    const req = index.getAll(1); // synced === 1
-    req.onsuccess = () => {
-      const records = req.result;
-      let deleted = 0;
-      records.forEach((r) => {
-        store.delete(r.localId);
-        deleted++;
-      });
-      tx.oncomplete = () => resolve(deleted);
-      tx.onerror = () => reject(tx.error);
-    };
-    req.onerror = () => reject(req.error);
-  });
+export function removeSyncedResponse(localId) {
+  return transact(RESPONSES, "readwrite", (store) => store.delete(localId));
 }
 
-/**
- * Count pending (un-synced) responses.
- * @returns {Promise<number>}
- */
-export async function countPendingResponses() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const index = store.index('synced');
-    const req = index.count(0);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+export function cacheSurveyQuestions(ownerId, surveyId, survey) {
+  if (!ownerId || !surveyId) return Promise.reject(new Error("Missing survey owner."));
+  return transact(SURVEYS, "readwrite", (store) => store.put({ ownerId: String(ownerId), surveyId: String(surveyId), survey }));
+}
+
+export async function getCachedSurveyQuestions(ownerId, surveyId) {
+  if (!ownerId || !surveyId) return null;
+  const row = await transact(SURVEYS, "readonly", (store) => store.get([String(ownerId), String(surveyId)]));
+  return row?.survey || null;
 }
