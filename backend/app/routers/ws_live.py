@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from typing import List
 
@@ -20,8 +21,30 @@ from app.services.gps_service import save_location, session_details, session_det
 router = APIRouter(tags=["Live Map & WebSockets"])
 
 
+async def _websocket_token(websocket: WebSocket, legacy_token: str | None):
+    """Authenticate new clients in the first message; keep old query clients working."""
+    if legacy_token:
+        return legacy_token, False
+    await websocket.accept()
+    try:
+        message = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+        if not isinstance(message, dict) or message.get("type") != "authenticate" or not isinstance(message.get("token"), str):
+            await websocket.close(code=4001)
+            return None, True
+        return message["token"], True
+    except (asyncio.TimeoutError, WebSocketDisconnect, ValueError, TypeError):
+        try:
+            await websocket.close(code=4001)
+        except RuntimeError:
+            pass
+        return None, True
+
+
 @router.websocket("/ws/live-map")
-async def ws_live_map(websocket: WebSocket, token: str = Query(...)):
+async def ws_live_map(websocket: WebSocket, token: str | None = Query(None)):
+    token, already_accepted = await _websocket_token(websocket, token)
+    if not token:
+        return
     db = SessionLocal()
     try:
         user = authenticate_ws_token(token, db)
@@ -36,7 +59,8 @@ async def ws_live_map(websocket: WebSocket, token: str = Query(...)):
         db.close()
 
     websocket.state.auth_token = token
-    await ws_manager.connect_admin_map(websocket)
+    await ws_manager.connect_admin_map(websocket, already_accepted=already_accepted)
+    if already_accepted: await websocket.send_json({"type": "authenticated"})
     try:
         while True:
             # Keep-alive / ping-pong
@@ -48,7 +72,10 @@ async def ws_live_map(websocket: WebSocket, token: str = Query(...)):
 
 
 @router.websocket("/ws/surveyor-gps")
-async def ws_surveyor_gps(websocket: WebSocket, token: str = Query(...)):
+async def ws_surveyor_gps(websocket: WebSocket, token: str | None = Query(None)):
+    token, already_accepted = await _websocket_token(websocket, token)
+    if not token:
+        return
     db = SessionLocal()
     try:
         user = authenticate_ws_token(token, db)
@@ -66,10 +93,14 @@ async def ws_surveyor_gps(websocket: WebSocket, token: str = Query(...)):
     finally:
         db.close()
 
-    await websocket.accept()
+    if not already_accepted: await websocket.accept()
+    else: await websocket.send_json({"type": "authenticated"})
     try:
         while True:
             data = await websocket.receive_json()
+            if isinstance(data, dict) and data.get("type") == "ping":
+                await websocket.send_json({"type": "pong"})
+                continue
             session_id = data.get("session_id")
             lat = data.get("latitude")
             lng = data.get("longitude")
@@ -140,7 +171,10 @@ async def ws_surveyor_gps(websocket: WebSocket, token: str = Query(...)):
 
 
 @router.websocket("/ws/notifications")
-async def ws_notifications(websocket: WebSocket, token: str = Query(...)):
+async def ws_notifications(websocket: WebSocket, token: str | None = Query(None)):
+    token, already_accepted = await _websocket_token(websocket, token)
+    if not token:
+        return
     db = SessionLocal()
     try:
         user = authenticate_ws_token(token, db)
@@ -152,7 +186,8 @@ async def ws_notifications(websocket: WebSocket, token: str = Query(...)):
         db.close()
 
     websocket.state.auth_token = token
-    await ws_manager.connect_user(user_id, websocket)
+    await ws_manager.connect_user(user_id, websocket, already_accepted=already_accepted)
+    if already_accepted: await websocket.send_json({"type": "authenticated"})
     try:
         while True:
             msg = await websocket.receive_text()

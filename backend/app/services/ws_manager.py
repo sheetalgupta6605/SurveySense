@@ -25,17 +25,19 @@ class ConnectionManager:
     def __init__(self) -> None:
         self.admin_map_connections: List[WebSocket] = []
         self.user_connections: Dict[int, List[WebSocket]] = {}
+        self._loop = None
 
-    async def connect_admin_map(self, websocket: WebSocket) -> None:
-        await websocket.accept()
+    async def connect_admin_map(self, websocket: WebSocket, *, already_accepted: bool = False) -> None:
+        if not already_accepted: await websocket.accept()
         self.admin_map_connections.append(websocket)
 
     def disconnect_admin_map(self, websocket: WebSocket) -> None:
         if websocket in self.admin_map_connections:
             self.admin_map_connections.remove(websocket)
 
-    async def connect_user(self, user_id: int, websocket: WebSocket) -> None:
-        await websocket.accept()
+    async def connect_user(self, user_id: int, websocket: WebSocket, *, already_accepted: bool = False) -> None:
+        if not already_accepted: await websocket.accept()
+        self._loop = asyncio.get_running_loop()
         self.user_connections.setdefault(user_id, []).append(websocket)
 
     def disconnect_user(self, user_id: int, websocket: WebSocket) -> None:
@@ -78,11 +80,15 @@ class ConnectionManager:
         """Fire-and-forget notification push from sync FastAPI routes."""
         if user_id not in self.user_connections:
             return
+        loop = self._loop
+        if not loop or not loop.is_running():
+            return
+        # FastAPI runs synchronous routes in worker threads; schedule delivery
+        # on the event loop that owns the WebSocket instead of dropping it.
         try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(self.send_user_notification(user_id, payload))
+            loop.call_soon_threadsafe(lambda: loop.create_task(self.send_user_notification(user_id, payload)))
         except RuntimeError:
-            pass
+            pass  # The server is shutting down; the saved notification remains available.
 
 
 ws_manager = ConnectionManager()

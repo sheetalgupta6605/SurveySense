@@ -1,13 +1,9 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import api, { BACKEND_ORIGIN, extractErrorMessage } from "../../api/client";
+import api, { extractErrorMessage } from "../../api/client";
+import { openRealtimeSocket } from "../../utils/realtimeSocket";
 import DashboardLayout from "../../components/DashboardLayout";
 import FieldSessionMap from "../../components/FieldSessionMap";
 import { formatDateTime } from "../../utils/dateTime";
-
-function websocketUrl() {
-  const base = BACKEND_ORIGIN ? BACKEND_ORIGIN.replace(/^http/, "ws") : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
-  return `${base}/api/v1/ws/live-map?token=${encodeURIComponent(localStorage.getItem("smart_survey_token") || "")}`;
-}
 
 export function SessionInformation({ session }) {
   if (!session) return <p style={{ fontSize: 13, color: "var(--text-muted)" }}>Select a fieldwork session to see its details.</p>;
@@ -54,19 +50,16 @@ export default function LiveTrackingPage() {
   }, []);
 
   useEffect(() => {
-    let stopped = false, socket, reconnect, ping;
-    const connect = () => {
-      if (stopped) return;
-      setStatus("connecting");
-      try { socket = new WebSocket(websocketUrl()); } catch { setStatus("reconnecting"); reconnect = setTimeout(connect, 3000); return; }
-      socket.onopen = () => { setStatus("connected"); load(); ping = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.send("ping"); }, 25000); };
-      socket.onmessage = (event) => {
-        if (event.data === "pong") return;
+    load();
+    const dispose = openRealtimeSocket({
+      path: "/ws/live-map",
+      onOpen: () => load(),
+      onStatus: setStatus,
+      onMessage: (event) => {
         try {
           const message = JSON.parse(event.data);
           if (message.event === "location_update" || message.event === "session_changed") {
-            const fullReload = message.event === "session_changed";
-            if (fullReload) pendingLoadRef.current = false;
+            if (message.event === "session_changed") pendingLoadRef.current = false;
             if (!timerRef.current) timerRef.current = setTimeout(() => {
               timerRef.current = null;
               const needsFullReload = pendingLoadRef.current === false;
@@ -75,14 +68,10 @@ export default function LiveTrackingPage() {
             }, 500);
           }
         } catch { /* Ignore malformed updates. */ }
-      };
-      socket.onclose = () => { clearInterval(ping); if (!stopped) { setStatus("reconnecting"); reconnect = setTimeout(connect, 3000); } };
-      socket.onerror = () => socket.close();
-    };
-    load();
-    connect();
+      },
+    });
     const poll = setInterval(() => load(false), 30000);
-    return () => { stopped = true; clearTimeout(reconnect); clearTimeout(timerRef.current); clearInterval(ping); clearInterval(poll); socket?.close(); };
+    return () => { clearTimeout(timerRef.current); timerRef.current = null; clearInterval(poll); dispose(); };
   }, [load]);
   const selected = sessions.find((session) => session.session_id === selectedId) || null;
   const activeSessions = sessions.filter((session) => session.is_active);

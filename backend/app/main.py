@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+import re
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,6 +31,20 @@ from app.routers.google_sheets import router as google_sheets_router
 from app.seed import seed_default_admin
 
 logging.basicConfig(level=logging.INFO)
+
+
+class RedactWebSocketTokens(logging.Filter):
+    def filter(self, record):
+        message = record.getMessage()
+        message = re.sub(r"(?i)([?&](?:token|access_token)=)[^&\s\"']+", r"\1[REDACTED]", message)
+        message = re.sub(r"(?i)([\"']token[\"']\s*:\s*[\"'])[^\"']+", r"\1[REDACTED]", message)
+        record.msg, record.args = message, ()
+        return True
+
+
+for logger_name in ("uvicorn.error", "uvicorn.access", "websockets.server", "websockets.protocol"):
+    logging.getLogger(logger_name).addFilter(RedactWebSocketTokens())
+
 settings = get_settings()
 
 

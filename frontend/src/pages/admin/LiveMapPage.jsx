@@ -2,19 +2,10 @@ import { formatDateTime, formatDate, formatTime } from "../../utils/dateTime";
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import api, { BACKEND_ORIGIN, extractErrorMessage } from "../../api/client";
+import api, { extractErrorMessage } from "../../api/client";
+import { openRealtimeSocket } from "../../utils/realtimeSocket";
 import DashboardLayout from "../../components/DashboardLayout";
 import { enableMapArrowKeys } from "../../components/mapKeyboard";
-
-function buildWsUrl(path) {
-  const token = localStorage.getItem("smart_survey_token") || "";
-  if (BACKEND_ORIGIN) {
-    const wsBase = BACKEND_ORIGIN.replace(/^http/, "ws");
-    return `${wsBase}/api/v1${path}?token=${encodeURIComponent(token)}`;
-  }
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/api/v1${path}?token=${encodeURIComponent(token)}`;
-}
 
 export default function LiveMapPage() {
   const mapContainerRef = useRef(null);
@@ -53,27 +44,19 @@ export default function LiveMapPage() {
     };
   }, []);
 
-  // Load initial active sessions & open WebSocket
+  // Load initial active sessions and maintain the live connection.
   useEffect(() => {
     loadInitial();
-
-    let ws;
-    let pingTimer;
-    try {
-      ws = new WebSocket(buildWsUrl("/ws/live-map"));
-      ws.onopen = () => {
-        setWsStatus("connected");
-        pingTimer = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-        }, 25000);
-      };
-      ws.onclose = () => setWsStatus("disconnected");
-      ws.onerror = () => setWsStatus("disconnected");
-      ws.onmessage = (event) => {
+    const dispose = openRealtimeSocket({
+      path: "/ws/live-map",
+      onOpen: loadInitial,
+      onStatus: setWsStatus,
+      onMessage: (event) => {
         if (event.data === "pong") return;
         try {
           const msg = JSON.parse(event.data);
-          if (msg.event === "location_update") {
+          if (msg.event === "session_changed" || (msg.event === "location_update" && msg.latitude == null)) { loadInitial(); }
+          else if (msg.event === "location_update") {
             setPins((prev) => {
               const idx = prev.findIndex((p) => p.session_id === msg.session_id);
               const newPt = {
@@ -119,15 +102,9 @@ export default function LiveMapPage() {
         } catch {
           // ignore malformed messages
         }
-      };
-    } catch {
-      setWsStatus("disconnected");
-    }
-
-    return () => {
-      if (pingTimer) clearInterval(pingTimer);
-      if (ws) ws.close();
-    };
+      },
+    });
+    return () => dispose();
   }, []);
 
   // Sync markers & trails onto Leaflet map whenever pins change

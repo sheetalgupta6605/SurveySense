@@ -1,17 +1,8 @@
 import { formatDateTime, formatDate, formatTime } from "../utils/dateTime";
 import { useEffect, useState } from "react";
 import { Bell } from "lucide-react";
-import api, { BACKEND_ORIGIN } from "../api/client";
-
-function buildNotifWsUrl() {
-  const token = localStorage.getItem("smart_survey_token") || "";
-  if (BACKEND_ORIGIN) {
-    const wsBase = BACKEND_ORIGIN.replace(/^http/, "ws");
-    return `${wsBase}/api/v1/ws/notifications?token=${encodeURIComponent(token)}`;
-  }
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/api/v1/ws/notifications?token=${encodeURIComponent(token)}`;
-}
+import api from "../api/client";
+import { openRealtimeSocket } from "../utils/realtimeSocket";
 
 export default function NotificationBell({ open, onToggle }) {
   const [items, setItems] = useState([]);
@@ -29,50 +20,20 @@ export default function NotificationBell({ open, onToggle }) {
 
   useEffect(() => {
     loadNotifications();
-
-    let ws;
-    let pingTimer;
-    let reconnectTimer;
-    let stopped = false;
-    const connect = () => {
-    if (stopped) return;
-    try {
-      ws = new WebSocket(buildNotifWsUrl());
-      ws.onopen = () => {
-        loadNotifications();
-        window.dispatchEvent(new Event("surveysense:counts-changed"));
-        pingTimer = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-        }, 30000);
-      };
-      ws.onmessage = (e) => {
-        if (e.data === "pong") return;
+    const dispose = openRealtimeSocket({
+      path: "/ws/notifications",
+      onOpen: () => { loadNotifications(); window.dispatchEvent(new Event("surveysense:counts-changed")); },
+      onMessage: (event) => {
         try {
-          const msg = JSON.parse(e.data);
-          if (msg.event === "notification") {
+          if (JSON.parse(event.data).event === "notification") {
             loadNotifications();
             window.dispatchEvent(new Event("surveysense:counts-changed"));
           }
-        } catch {
-          // ignore
-        }
-      };
-      ws.onclose = () => { clearInterval(pingTimer); if (!stopped) reconnectTimer = setTimeout(connect, 3000); };
-      ws.onerror = () => ws.close();
-    } catch {
-      if (!stopped) reconnectTimer = setTimeout(connect, 3000);
-    }
-    };
-    connect();
-
+        } catch { /* Ignore malformed messages. */ }
+      },
+    });
     const poll = setInterval(loadNotifications, 60000);
-    return () => {
-      stopped = true;
-      clearInterval(poll);
-      clearTimeout(reconnectTimer);
-      if (pingTimer) clearInterval(pingTimer);
-      if (ws) ws.close();
-    };
+    return () => { clearInterval(poll); dispose(); };
   }, []);
 
   const markRead = async (id) => {

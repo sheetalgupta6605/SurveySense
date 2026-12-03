@@ -1,22 +1,14 @@
 import { formatDateTime, formatDate, formatTime } from "../../utils/dateTime";
 import { useEffect, useState, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
-import api, { BACKEND_ORIGIN, extractErrorMessage } from "../../api/client";
+import api, { extractErrorMessage } from "../../api/client";
+import { openRealtimeSocket } from "../../utils/realtimeSocket";
 import DashboardLayout from "../../components/DashboardLayout";
 import ResponseFormPage from "./ResponseFormPage";
 import { useAutoDismiss } from "../../hooks/useAutoDismiss";
 import { queueGpsPoint, pendingGpsPoints, removeGpsPoint } from "../../utils/gpsQueue";
 import { useAuth } from "../../context/AuthContext";
 import { cacheSurveyQuestions, getPendingResponses } from "../../utils/offlineStorage";
-
-function buildGpsWsUrl() {
-  const token = localStorage.getItem("smart_survey_token") || "";
-  if (BACKEND_ORIGIN) {
-    return `${BACKEND_ORIGIN.replace(/^http/, "ws")}/api/v1/ws/surveyor-gps?token=${encodeURIComponent(token)}`;
-  }
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/api/v1/ws/surveyor-gps?token=${encodeURIComponent(token)}`;
-}
 
 export default function AssignmentDetailPage() {
   const { user } = useAuth();
@@ -31,9 +23,8 @@ export default function AssignmentDetailPage() {
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const watchIdRef = useRef(null);
-  const gpsWsRef = useRef(null);
+  const gpsConnectionRef = useRef(null);
   const sessionRef = useRef(null);
-  const reconnectRef = useRef(null);
   const trackingRef = useRef(false);
   const flushRef = useRef(null);
   const queueWritesRef = useRef(Promise.resolve());
@@ -84,26 +75,17 @@ export default function AssignmentDetailPage() {
 
   const startGPS = (sessionId) => {
     if (!navigator.geolocation) { setGpsStatus("GPS unavailable in this browser"); return; }
+    if (trackingRef.current) return;
     trackingRef.current = true;
-    const connect = () => {
-      if (!trackingRef.current) return;
-      try {
-        const ws = new WebSocket(buildGpsWsUrl());
-        gpsWsRef.current = ws;
-        ws.onopen = () => { setGpsStatus("Live tracking connected"); flushGps(sessionId).catch(() => {}); };
-        ws.onerror = () => setGpsStatus("Connection interrupted; retrying");
-        ws.onclose = () => {
-          if (trackingRef.current) {
-            setGpsStatus("Connection interrupted; retrying");
-            reconnectRef.current = setTimeout(connect, 3000);
-          }
-        };
-      } catch {
-        setGpsStatus("Connection interrupted; retrying");
-        reconnectRef.current = setTimeout(connect, 3000);
-      }
-    };
-    connect();
+    gpsConnectionRef.current = openRealtimeSocket({
+      path: "/ws/surveyor-gps",
+      gps: true,
+      onOpen: () => { setGpsStatus("Live tracking connected"); flushGps(sessionId).catch(() => {}); },
+      onStatus: (state) => {
+        if (state === "reconnecting") setGpsStatus("Connection interrupted; retrying");
+        else if (state === "disconnected") setGpsStatus("Tracking connection closed; please sign in again if needed");
+      },
+    });
     gpsTimerRef.current = setInterval(() => flushGps(sessionId).catch(() => {}), 5000);
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
@@ -154,15 +136,11 @@ export default function AssignmentDetailPage() {
   const stopGPS = () => {
     trackingRef.current = false;
     if (gpsTimerRef.current) { clearInterval(gpsTimerRef.current); gpsTimerRef.current = null; }
-    if (reconnectRef.current) { clearTimeout(reconnectRef.current); reconnectRef.current = null; }
     if (watchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
-    if (gpsWsRef.current) {
-      gpsWsRef.current.close();
-      gpsWsRef.current = null;
-    }
+    if (gpsConnectionRef.current) { gpsConnectionRef.current(); gpsConnectionRef.current = null; }
   };
 
   const handleStartSession = async () => {
