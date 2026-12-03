@@ -10,6 +10,7 @@ from app.models.assignment import SurveyAssignment
 from app.models.response import FieldSession, Response, SessionLocationPoint
 from app.models.survey import Survey
 from app.models.user import User
+from app.services.response_numbers import ranked_responses, response_numbers
 
 
 def distance_m(a_lat, a_lon, b_lat, b_lon):
@@ -58,9 +59,15 @@ def session_details_many(db: Session, sessions):
     points_by_session, responses_by_session = defaultdict(list), defaultdict(list)
     for row in db.query(SessionLocationPoint).filter(SessionLocationPoint.session_id.in_(session_ids)).order_by(SessionLocationPoint.session_id, SessionLocationPoint.recorded_at, SessionLocationPoint.id):
         points_by_session[row.session_id].append(row)
-    for row in db.query(Response).filter(Response.field_session_id.in_(session_ids)).order_by(Response.field_session_id, Response.capture_timestamp, Response.id):
+    numbers = {}
+    ranked = ranked_responses(db, survey_ids)
+    rows = (db.query(Response, ranked.c.number).join(ranked, ranked.c.id == Response.id)
+            .filter(Response.field_session_id.in_(session_ids))
+            .order_by(Response.field_session_id, Response.capture_timestamp, Response.id))
+    for row, number in rows:
         responses_by_session[row.field_session_id].append(row)
-    data = (assignments, surveys, users, points_by_session, responses_by_session)
+        numbers[row.id] = number
+    data = (assignments, surveys, users, points_by_session, responses_by_session, numbers)
     return [session_details(db, session, preloaded=data) for session in sessions]
 
 
@@ -73,8 +80,9 @@ def session_details(db: Session, session: FieldSession, *, preloaded=None):
                   .order_by(SessionLocationPoint.recorded_at, SessionLocationPoint.id).all())
         responses = (db.query(Response).filter_by(field_session_id=session.id)
                      .order_by(Response.capture_timestamp, Response.id).all())
+        numbers = response_numbers(db, responses)
     else:
-        assignments, surveys, users, points_by_session, responses_by_session = preloaded
+        assignments, surveys, users, points_by_session, responses_by_session, numbers = preloaded
         assignment = assignments.get(session.assignment_id)
         survey = surveys.get(assignment.survey_id) if assignment else None
         surveyor = users.get(session.surveyor_id)
@@ -98,7 +106,7 @@ def session_details(db: Session, session: FieldSession, *, preloaded=None):
         "last_ping_at": last.recorded_at if last else session.started_at,
         "accuracy": last.accuracy if last else None,
         "response_count": len(responses), "distance_m": round(total, 1), "trail": route,
-        "responses": [{"id": r.id, "survey_id": r.survey_id, "surveyor_id": r.surveyor_id,
+        "responses": [{"id": r.id, "response_number": numbers.get(r.id), "survey_id": r.survey_id, "surveyor_id": r.surveyor_id,
                        "latitude": r.visit_latitude, "longitude": r.visit_longitude,
                        "accuracy": r.visit_accuracy, "capture_timestamp": r.capture_timestamp,
                        "submitted_at": r.submitted_at, "location_description": r.location_description}

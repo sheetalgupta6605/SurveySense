@@ -43,14 +43,14 @@ function ResponseGpsMap({ responses }) {
       });
       const popup = document.createElement("div");
       const heading = document.createElement("strong");
-      heading.textContent = `Response #${response.id}`;
+      heading.textContent = `Response #${response.response_number ?? response.id}`;
       popup.appendChild(heading);
       [response.surveyor_name || `Surveyor #${response.surveyor_id}`, `Submitted: ${formatDateTime(response.submitted_at)}`, formatGpsLocation(response)].forEach((text) => {
         const line = document.createElement("div");
         line.textContent = text;
         popup.appendChild(line);
       });
-      L.marker(position, { icon: markerIcon, title: `Response #${response.id}`, keyboard: true }).addTo(map).bindPopup(popup);
+      L.marker(position, { icon: markerIcon, title: `Response #${response.response_number ?? response.id}`, keyboard: true }).addTo(map).bindPopup(popup);
     }));
     map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
 
@@ -349,7 +349,7 @@ export default function ResponseManagementPage() {
                       }}
                     >
                       <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", fontSize: "14px" }}>
-                        <span className="badge badge-info">Response #{r.id}</span>
+                        <span className="badge badge-info">Response #{r.response_number ?? r.id}</span>
                         <strong>{r.surveyor_name || `#${r.surveyor_id}`}</strong>
                       </div>
                       <span style={{ color: "var(--text-muted)", fontSize: "13px" }}>

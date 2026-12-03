@@ -21,6 +21,7 @@ from app.models.response import FieldSession, Response, SessionLocationPoint
 from app.models.survey import Survey
 from app.models.user import User
 from app.services.response_filters import IST, filtered_responses
+from app.services.response_numbers import response_numbers
 
 MAX_DATA_ROWS = 1_048_575
 MAX_COLUMNS = 16_384
@@ -330,7 +331,7 @@ def build_survey_workbook(db, survey_ids=None, **filters):
     workbook = Workbook(write_only=True)
     used_names = set()
     if not ids:
-        sheet = SheetWriter(workbook, "Survey Responses", ["Response ID", "Survey Title", "Surveyor Name", "Village/Location", "Submission Date & Time (IST)", "GPS Latitude", "GPS Longitude"])
+        sheet = SheetWriter(workbook, "Survey Responses", ["Response Number", "Survey Title", "Surveyor Name", "Village/Location", "Submission Date & Time (IST)", "GPS Latitude", "GPS Longitude"])
         sheet.finish()
     for sid in ids:
         title = re.sub(r"[\\/*?:\[\]\x00-\x1f]", " ", names[sid]).strip().strip("'") or f"Survey {sid}"
@@ -359,7 +360,7 @@ def build_survey_workbook(db, survey_ids=None, **filters):
         sample_ids = {r.assignment_id for r in sample if r.assignment_id is not None}
         sample_areas = dict(db.query(SurveyAssignment.id, SurveyAssignment.assigned_area).filter(SurveyAssignment.id.in_(sample_ids)).all()) if sample_ids else {}
         samples = [(r.id, names[sid], sample_names.get(r.surveyor_id), r.location_description or sample_areas.get(r.assignment_id), local_datetime(r.submitted_at), r.visit_latitude, r.visit_longitude) for r in sample]
-        sheet = SheetWriter(workbook, candidate, ["Response ID", "Survey Title", "Surveyor Name", "Village/Location", "Submission Date & Time (IST)", "GPS Latitude", "GPS Longitude"] + headers, samples)
+        sheet = SheetWriter(workbook, candidate, ["Response Number", "Survey Title", "Surveyor Name", "Village/Location", "Submission Date & Time (IST)", "GPS Latitude", "GPS Longitude"] + headers, samples)
         last_id = 0
         while True:
             batch = query.options(selectinload(Response.answers)).filter(Response.id > last_id).order_by(Response.id).limit(200).all()
@@ -368,12 +369,13 @@ def build_survey_workbook(db, survey_ids=None, **filters):
             surveyors = dict(db.query(User.id, User.full_name).filter(User.id.in_({r.surveyor_id for r in batch})).all())
             assignment_ids = {r.assignment_id for r in batch if r.assignment_id is not None}
             areas = dict(db.query(SurveyAssignment.id, SurveyAssignment.assigned_area).filter(SurveyAssignment.id.in_(assignment_ids)).all()) if assignment_ids else {}
+            numbers = response_numbers(db, batch)
             for response in batch:
                 answers = [None] * len(headers)
                 for answer in response.answers:
                     if answer.question_id in indexes:
                         answers[indexes[answer.question_id]] = answer_value(answer, options)
-                sheet.append([response.id, names[sid], surveyors.get(response.surveyor_id), response.location_description or areas.get(response.assignment_id), local_datetime(response.submitted_at), response.visit_latitude, response.visit_longitude] + answers, coordinate_columns=(5, 6))
+                sheet.append([numbers[response.id], names[sid], surveyors.get(response.surveyor_id), response.location_description or areas.get(response.assignment_id), local_datetime(response.submitted_at), response.visit_latitude, response.visit_longitude] + answers, coordinate_columns=(5, 6))
             last_id = batch[-1].id
             db.expunge_all()
         sheet.finish()

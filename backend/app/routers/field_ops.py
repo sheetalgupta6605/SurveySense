@@ -34,6 +34,7 @@ from app.services.gps_service import save_location, session_details
 from app.services.ws_manager import ws_manager
 from app.services.response_filters import filtered_responses
 from app.services.excel_export import build_survey_workbook
+from app.services.response_numbers import response_numbers
 from app.core.time_utils import IST
 
 logger = logging.getLogger(__name__)
@@ -334,8 +335,9 @@ def get_my_responses(
         query = query.filter(Response.assignment_id == assignment_id)
     total = query.count()
     items = query.order_by(Response.submitted_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    numbers = response_numbers(db, items)
     return ResponseListResponse(
-        items=[_build_response_read(r, surveyor.full_name, db) for r in items],
+        items=[_build_response_read(r, surveyor.full_name, db, numbers.get(r.id)) for r in items],
         total=total, page=page, page_size=page_size,
     )
 
@@ -350,7 +352,7 @@ def _resolve_option_texts(selected_option_ids_json: Optional[str], option_map: d
         return []
 
 
-def _build_response_read(r: Response, surveyor_name: str, db: Session) -> ResponseRead:
+def _build_response_read(r: Response, surveyor_name: str, db: Session, number: Optional[int] = None) -> ResponseRead:
     survey = db.query(Survey).filter(Survey.id == r.survey_id).first()
     questions = (
         db.query(SurveyQuestion)
@@ -393,6 +395,7 @@ def _build_response_read(r: Response, surveyor_name: str, db: Session) -> Respon
 
     return ResponseRead(
         id=r.id,
+        response_number=number if number is not None else response_numbers(db, [r]).get(r.id),
         survey_id=r.survey_id,
         survey_title=survey.title if survey else f"Survey #{r.survey_id}",
         survey_version=r.survey_version,
@@ -498,9 +501,10 @@ def admin_list_responses(
     items = ordered.all() if all_rows else ordered.offset((page - 1) * page_size).limit(page_size).all()
 
     result = []
+    numbers = response_numbers(db, items)
     for r in items:
         surveyor = db.query(User).filter(User.id == r.surveyor_id).first()
-        result.append(_build_response_read(r, surveyor.full_name if surveyor else "Unknown", db))
+        result.append(_build_response_read(r, surveyor.full_name if surveyor else "Unknown", db, numbers.get(r.id)))
 
     return ResponseListResponse(items=result, total=total, page=page, page_size=page_size)
 

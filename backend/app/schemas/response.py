@@ -42,6 +42,7 @@ class AnswerRead(BaseModel):
 
 class ResponseRead(BaseModel):
     id: int
+    response_number: Optional[int] = None
     survey_id: int
     survey_title: Optional[str] = None
     survey_version: int

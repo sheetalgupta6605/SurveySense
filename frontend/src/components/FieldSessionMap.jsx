@@ -59,7 +59,7 @@ export default function FieldSessionMap({ selected, liveSessions = [], focusRequ
         const position = point(response.latitude, response.longitude);
         if (!position) return;
         bounds.push(position);
-        L.marker(position, { icon: icons.response }).addTo(layers).bindPopup(popup(`Response #${response.id}`, [session.survey_title, `Captured: ${formatDateTime(response.capture_timestamp)}`, `Submitted: ${formatDateTime(response.submitted_at)}`, ...(response.location_description ? [response.location_description] : [])]));
+        L.marker(position, { icon: icons.response }).addTo(layers).bindPopup(popup(`Response #${response.response_number ?? response.id}`, [session.survey_title, `Captured: ${formatDateTime(response.capture_timestamp)}`, `Submitted: ${formatDateTime(response.submitted_at)}`, ...(response.location_description ? [response.location_description] : [])]));
       });
     });
     const sessions = selected ? (selected.is_active ? [selected] : []) : [...liveSessions];

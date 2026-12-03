@@ -89,6 +89,23 @@ class ExcelExportTest(unittest.TestCase):
         self.assertTrue(sheet.auto_filter.ref)
         self.assertAlmostEqual(sheet.cell(2, 6).value, 30.1234567)
 
+    def test_response_numbers_are_per_survey_and_unaffected_by_filters(self):
+        with self.session() as db:
+            timestamp = datetime(2026, 12, 4, tzinfo=timezone.utc)
+            extra = Response(survey_id=self.first_id, survey_version=1, surveyor_id=self.surveyor_id,
+                             capture_timestamp=timestamp, submitted_at=timestamp)
+            db.add(extra)
+            db.commit()
+            extra_id = extra.id
+        response = self.client.get("/api/v1/admin/responses", params={"survey_id": self.first_id, "date_from": "2026-12-04"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([(r["id"], r["response_number"]) for r in response.json()["items"]], [(extra_id, 2)])
+        workbook = self.workbook({"survey_ids": [self.first_id, self.second_id]})
+        self.assertEqual([row[0] for row in list(workbook["Water Survey"].values)[1:]], [1, 2])
+        self.assertEqual(list(workbook["Road Survey"].values)[1][0], 1)
+        filtered = self.workbook({"survey_id": self.first_id, "date_from": "2026-12-04"})
+        self.assertEqual(list(filtered["Water Survey"].values)[1][0], 2)
+
     def test_filters_and_empty_results(self):
         workbook = self.workbook({"survey_id": self.first_id, "surveyor_id": self.surveyor_id, "search": "Water", "district": "One", "date_from": "2026-12-02", "date_to": "2026-12-02"})
         self.assertEqual(workbook["Water Survey"].max_row, 2)
