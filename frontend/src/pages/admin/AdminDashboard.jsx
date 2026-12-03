@@ -297,7 +297,7 @@ export default function AdminDashboard() {
                           <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>{u.email}</div>
                         </td>
                         <td><StatusBadge value={u.role} /></td>
-                        <td><StatusBadge value={u.approval_status} /></td>
+                        <td>{u.role !== "admin" && <StatusBadge value={u.approval_status} />}</td>
                       </tr>
                     ))}
                   </tbody>

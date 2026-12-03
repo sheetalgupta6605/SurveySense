@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
@@ -162,7 +163,9 @@ export default function DashboardLayout({ title, children }) {
   }, [flatLinks, jumpQuery]);
 
   const handleLogout = async () => {
-    navigate("/", { replace: true });
+    // Commit the public route before clearing authentication so the private
+    // route guard cannot briefly redirect an explicit sign-out to Login.
+    flushSync(() => navigate("/", { replace: true }));
     await logout();
   };
 
