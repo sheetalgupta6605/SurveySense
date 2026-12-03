@@ -30,12 +30,27 @@ export default function LiveTrackingPage() {
   const [error, setError] = useState("");
   const timerRef = useRef(null);
   const mapContainerRef = useRef(null);
-  const load = useCallback(async () => {
+  const inFlightRef = useRef(false);
+  const pendingLoadRef = useRef(null);
+  const load = useCallback(async (activeOnly = false) => {
+    if (inFlightRef.current) {
+      pendingLoadRef.current = pendingLoadRef.current === false ? false : activeOnly;
+      return;
+    }
+    inFlightRef.current = true;
     try {
-      const response = await api.get("/admin/live-map/sessions");
-      setSessions(response.data);
+      const response = await api.get("/admin/live-map/sessions", { params: activeOnly ? { active_only: true } : {} });
+      setSessions((previous) => activeOnly ? [...response.data, ...previous.filter((session) => !session.is_active)] : response.data);
       setError("");
     } catch (err) { setError(extractErrorMessage(err, "Unable to load fieldwork locations.")); }
+    finally {
+      inFlightRef.current = false;
+      if (pendingLoadRef.current !== null) {
+        const next = pendingLoadRef.current;
+        pendingLoadRef.current = null;
+        load(next);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -50,8 +65,14 @@ export default function LiveTrackingPage() {
         try {
           const message = JSON.parse(event.data);
           if (message.event === "location_update" || message.event === "session_changed") {
-            clearTimeout(timerRef.current);
-            timerRef.current = setTimeout(load, 500);
+            const fullReload = message.event === "session_changed";
+            if (fullReload) pendingLoadRef.current = false;
+            if (!timerRef.current) timerRef.current = setTimeout(() => {
+              timerRef.current = null;
+              const needsFullReload = pendingLoadRef.current === false;
+              pendingLoadRef.current = null;
+              load(!needsFullReload);
+            }, 500);
           }
         } catch { /* Ignore malformed updates. */ }
       };
@@ -60,7 +81,7 @@ export default function LiveTrackingPage() {
     };
     load();
     connect();
-    const poll = setInterval(load, 30000);
+    const poll = setInterval(() => load(false), 30000);
     return () => { stopped = true; clearTimeout(reconnect); clearTimeout(timerRef.current); clearInterval(ping); clearInterval(poll); socket?.close(); };
   }, [load]);
   const selected = sessions.find((session) => session.session_id === selectedId) || null;

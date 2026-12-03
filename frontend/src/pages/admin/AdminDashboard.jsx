@@ -29,12 +29,10 @@ export default function AdminDashboard() {
   useEffect(() => {
     const load = async () => {
       try {
-        const [dashRes, analyticsRes] = await Promise.all([
-          api.get("/admin/dashboard"),
-          api.get("/admin/analytics/overview").catch(() => ({ data: null })),
-        ]);
+        const analytics = api.get("/admin/analytics/overview").then((response) => setOverview(response.data)).catch(() => {});
+        const dashRes = await api.get("/admin/dashboard");
         setStats(dashRes.data);
-        setOverview(analyticsRes.data);
+        void analytics;
       } catch (err) {
         setError(extractErrorMessage(err, "Failed to load dashboard."));
       } finally {

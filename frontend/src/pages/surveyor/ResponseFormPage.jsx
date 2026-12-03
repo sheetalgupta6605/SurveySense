@@ -18,27 +18,28 @@ async function reverseGeocode(lat, lng) {
   }
 }
 
-function getCurrentGps() {
-  return new Promise((resolve) => {
-    if (!navigator.geolocation) {
-      resolve(null);
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          acc: pos.coords.accuracy,
-          capturedAt: new Date(pos.timestamp).toISOString(),
-        }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
-    );
+async function getCurrentGps(recentFix = null) {
+  if (!navigator.geolocation) return { error: "Location is unavailable. Use a browser that supports location services." };
+  const request = (options) => new Promise((resolve) => {
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ coords: { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, capturedAt: new Date(pos.timestamp).toISOString() } }),
+        (error) => resolve({ code: error.code }), options
+      );
+    } catch { resolve({ code: 2 }); }
   });
+  const highAccuracy = await request({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+  if (highAccuracy.coords) return highAccuracy;
+  if (highAccuracy.code === 1) return { error: "Location permission is blocked. Allow location access for this site in your browser and try again." };
+  const fallback = await request({ enableHighAccuracy: false, timeout: 15000, maximumAge: 30000 });
+  if (fallback.coords) return fallback;
+  if (fallback.code === 1) return { error: "Location permission is blocked. Allow location access for this site in your browser and try again." };
+  const age = recentFix ? Date.now() - Date.parse(recentFix.capturedAt) : Infinity;
+  if (recentFix && Number.isFinite(age) && age >= 0 && age <= 30000) return { coords: recentFix };
+  return { error: "Your device could not get a current location. Check device location services and your signal, then try again." };
 }
 
-export default function ResponseFormPage({ surveyId, assignmentId, sessionId, onDone, onCancel }) {
+export default function ResponseFormPage({ surveyId, assignmentId, sessionId, recentGpsFix, onDone, onCancel }) {
   const [survey, setSurvey] = useState(null);
   const [answers, setAnswers] = useState({});
   const [loading, setLoading] = useState(true);
@@ -62,7 +63,7 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, on
     };
     load();
 
-    getCurrentGps().then(async (coords) => {
+    getCurrentGps().then(async ({ coords }) => {
       if (!coords) return;
       setGpsCoords(coords);
       const addr = await reverseGeocode(coords.lat, coords.lng);
@@ -100,9 +101,9 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, on
     setErr("");
     setSubmitting(true);
 
-    const freshCoords = await getCurrentGps();
+    const { coords: freshCoords, error: gpsError } = await getCurrentGps(recentGpsFix);
     if (!freshCoords) {
-      setErr("A current GPS location is required to submit this response. Please allow location access and try again.");
+      setErr(gpsError);
       setSubmitting(false);
       return;
     }

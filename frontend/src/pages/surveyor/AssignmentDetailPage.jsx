@@ -39,6 +39,7 @@ export default function AssignmentDetailPage() {
   const gpsTimerRef = useRef(null);
   const [gpsStatus, setGpsStatus] = useState("Waiting for GPS");
   const [lastGpsAt, setLastGpsAt] = useState(null);
+  const [recentGpsFix, setRecentGpsFix] = useState(null);
 
   const load = async () => {
     setLoading(true); setErr("");
@@ -103,6 +104,7 @@ export default function AssignmentDetailPage() {
           recorded_at: new Date(pos.timestamp).toISOString(),
         };
         setLastGpsAt(new Date(pos.timestamp).toISOString());
+        setRecentGpsFix({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, capturedAt: new Date(pos.timestamp).toISOString() });
         const { session_id, ...point } = payload;
         queueWritesRef.current = queueWritesRef.current.then(() => queueGpsPoint(user.id, sessionId, point));
         queueWritesRef.current
@@ -328,6 +330,7 @@ export default function AssignmentDetailPage() {
               assignmentId={parseInt(id)}
               surveyId={assignment.survey_id}
               sessionId={activeSession.id}
+            recentGpsFix={recentGpsFix}
               onDone={async () => { setShowForm(false); setMsg("Response saved."); await load(); }}
               onCancel={() => setShowForm(false)}
             />
