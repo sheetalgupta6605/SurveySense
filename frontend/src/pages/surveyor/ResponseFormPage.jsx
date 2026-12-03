@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import api, { extractErrorMessage } from "../../api/client";
+import { currentGpsFix, getResponseGps } from "../../utils/responseGps";
 import { useAuth } from "../../context/AuthContext";
 import { cacheSurveyQuestions, getCachedSurveyQuestions, saveOfflineResponse } from "../../utils/offlineStorage";
 
@@ -20,38 +21,24 @@ async function reverseGeocode(lat, lng) {
   }
 }
 
-async function getCurrentGps(recentFix = null) {
-  if (!navigator.geolocation) return { error: "Location is unavailable. Use a browser that supports location services." };
-  const request = (options) => new Promise((resolve) => {
-    try {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => resolve({ coords: { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, capturedAt: new Date(pos.timestamp).toISOString() } }),
-        (error) => resolve({ code: error.code }), options
-      );
-    } catch { resolve({ code: 2 }); }
-  });
-  const highAccuracy = await request({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
-  if (highAccuracy.coords) return highAccuracy;
-  if (highAccuracy.code === 1) return { error: "Location permission is blocked. Allow location access for this site in your browser and try again." };
-  const fallback = await request({ enableHighAccuracy: false, timeout: 15000, maximumAge: 30000 });
-  if (fallback.coords) return fallback;
-  if (fallback.code === 1) return { error: "Location permission is blocked. Allow location access for this site in your browser and try again." };
-  const age = recentFix ? Date.now() - Date.parse(recentFix.capturedAt) : Infinity;
-  if (recentFix && Number.isFinite(age) && age >= 0 && age <= 30000) return { coords: recentFix };
-  return { error: "Your device could not get a current location. Check device location services and your signal, then try again." };
-}
-
-export default function ResponseFormPage({ surveyId, assignmentId, sessionId, recentGpsFix, onDone, onCancel }) {
+export default function ResponseFormPage({ surveyId, assignmentId, sessionId, recentGpsFix, getLatestGpsFix, onDone, onCancel }) {
   const { user } = useAuth();
   const [survey, setSurvey] = useState(null);
   const [answers, setAnswers] = useState({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [gpsFailed, setGpsFailed] = useState(false);
   const [err, setErr] = useState("");
   const [gpsCoords, setGpsCoords] = useState(null);
   const [locationDesc, setLocationDesc] = useState("");
   const [readableLocation, setReadableLocation] = useState("");
   const captureTime = useRef(new Date().toISOString());
+  const formGpsRef = useRef(null);
+  const latestFix = () => {
+    const fixes = [getLatestGpsFix?.(), formGpsRef.current, recentGpsFix].map((fix) => currentGpsFix(fix)).filter(Boolean);
+    return fixes.sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0] || null;
+  };
 
   useEffect(() => {
     const load = async () => {
@@ -71,8 +58,9 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, re
     };
     load();
 
-    getCurrentGps().then(async ({ coords }) => {
+    getResponseGps(latestFix).then(async ({ coords }) => {
       if (!coords) return;
+      formGpsRef.current = coords;
       setGpsCoords(coords);
       const addr = await reverseGeocode(coords.lat, coords.lng);
       if (addr) {
@@ -109,14 +97,19 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, re
     setErr("");
     setSubmitting(true);
 
-    const { coords: freshCoords, error: gpsError } = await getCurrentGps(recentGpsFix);
+    setLocating(true);
+    const { coords: freshCoords, error: gpsError } = await getResponseGps(latestFix);
+    setLocating(false);
     if (!freshCoords) {
       setErr(gpsError);
+      setGpsFailed(true);
       setSubmitting(false);
       return;
     }
+    setGpsFailed(false);
     let finalLocationDesc = locationDesc.trim();
     if (freshCoords) {
+      formGpsRef.current = freshCoords;
       setGpsCoords(freshCoords);
       if (!finalLocationDesc) {
         const addr = await reverseGeocode(freshCoords.lat, freshCoords.lng);
@@ -350,7 +343,7 @@ export default function ResponseFormPage({ surveyId, assignmentId, sessionId, re
 
         <div style={{ display: "flex", gap: "10px" }}>
           <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? "Submitting..." : "Submit Response"}
+            {locating ? "Finding location..." : submitting ? "Submitting..." : gpsFailed ? "Retry & Submit Response" : "Submit Response"}
           </button>
           <button type="button" className="btn btn-secondary" onClick={onCancel}>
             Cancel

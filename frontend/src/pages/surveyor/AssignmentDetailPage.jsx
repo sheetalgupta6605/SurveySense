@@ -29,6 +29,8 @@ export default function AssignmentDetailPage() {
   const flushRef = useRef(null);
   const queueWritesRef = useRef(Promise.resolve());
   const gpsTimerRef = useRef(null);
+  const gpsVisibilityRef = useRef(null);
+  const recentGpsFixRef = useRef(null);
   const [gpsStatus, setGpsStatus] = useState("Waiting for GPS");
   const [lastGpsAt, setLastGpsAt] = useState(null);
   const [recentGpsFix, setRecentGpsFix] = useState(null);
@@ -87,8 +89,11 @@ export default function AssignmentDetailPage() {
       },
     });
     gpsTimerRef.current = setInterval(() => flushGps(sessionId).catch(() => {}), 5000);
-    watchIdRef.current = navigator.geolocation.watchPosition(
+    const startWatch = () => {
+      if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
+        if (!trackingRef.current) return;
         const payload = {
           session_id: sessionId,
           latitude: pos.coords.latitude,
@@ -97,16 +102,28 @@ export default function AssignmentDetailPage() {
           recorded_at: new Date(pos.timestamp).toISOString(),
         };
         setLastGpsAt(new Date(pos.timestamp).toISOString());
-        setRecentGpsFix({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, capturedAt: new Date(pos.timestamp).toISOString() });
+        const fix = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, capturedAt: new Date(pos.timestamp).toISOString() };
+        recentGpsFixRef.current = fix;
+        setRecentGpsFix(fix);
         const { session_id, ...point } = payload;
         queueWritesRef.current = queueWritesRef.current.then(() => queueGpsPoint(user.id, sessionId, point));
         queueWritesRef.current
           .then(() => flushGps(sessionId))
           .catch(() => setGpsStatus("GPS points are waiting to sync; check your connection and browser storage"));
       },
-      (error) => setGpsStatus(error.code === 1 ? "Location permission denied; enable location access" : "GPS temporarily unavailable; waiting for a fix"),
+      (error) => {
+        if (!trackingRef.current) return;
+        if (error.code === 1) { recentGpsFixRef.current = null; setRecentGpsFix(null); }
+        setGpsStatus(error.code === 1 ? "Location permission denied; enable location access" : "GPS temporarily unavailable; waiting for a fix");
+      },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-    );
+      );
+    };
+    startWatch();
+    gpsVisibilityRef.current = () => {
+      if (document.visibilityState === "visible" && trackingRef.current) startWatch();
+    };
+    document.addEventListener("visibilitychange", gpsVisibilityRef.current);
   };
 
   const flushGps = (sessionId) => {
@@ -135,6 +152,9 @@ export default function AssignmentDetailPage() {
 
   const stopGPS = () => {
     trackingRef.current = false;
+    if (gpsVisibilityRef.current) { document.removeEventListener("visibilitychange", gpsVisibilityRef.current); gpsVisibilityRef.current = null; }
+    recentGpsFixRef.current = null;
+    setRecentGpsFix(null);
     if (gpsTimerRef.current) { clearInterval(gpsTimerRef.current); gpsTimerRef.current = null; }
     if (watchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(watchIdRef.current);
@@ -323,7 +343,8 @@ export default function AssignmentDetailPage() {
               assignmentId={parseInt(id)}
               surveyId={assignment.survey_id}
               sessionId={activeSession.id}
-            recentGpsFix={recentGpsFix}
+              recentGpsFix={recentGpsFix}
+              getLatestGpsFix={() => recentGpsFixRef.current}
               onDone={async ({ offline } = {}) => { setShowForm(false); setMsg(offline ? "Saved offline. This response will sync when you reconnect." : "Response saved."); if (!offline) await load(); }}
               onCancel={() => setShowForm(false)}
             />
