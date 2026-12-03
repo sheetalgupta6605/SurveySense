@@ -6,23 +6,25 @@ import PasswordInput from "../../components/PasswordInput";
 import AccountGreeting from "../../components/AccountGreeting";
 
 function getDefaultDashboardPath(userData) {
-  if (userData.role === "admin") {
+  if (userData?.role === "admin") {
     return "/admin/dashboard";
   }
-  if (userData.approval_status === "approved" && userData.is_email_verified) {
-    return "/surveyor/dashboard";
+  if (userData?.role === "surveyor") {
+    return userData.approval_status === "approved" && userData.is_email_verified
+      ? "/surveyor/dashboard"
+      : "/surveyor/status";
   }
-  return "/surveyor/status";
+  throw new Error("The account role could not be verified. Please try again.");
 }
 
 function isAuthorizedDestination(path, userData) {
   if (!path || typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
     return false;
   }
-  if (userData.role === "admin") {
+  if (userData?.role === "admin") {
     return path === "/admin" || path.startsWith("/admin/");
   }
-  if (userData.role === "surveyor") {
+  if (userData?.role === "surveyor") {
     if (userData.approval_status === "approved" && userData.is_email_verified) {
       return path === "/surveyor" || path.startsWith("/surveyor/");
     }

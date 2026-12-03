@@ -22,7 +22,7 @@ export default function ProtectedRoute({ children, allowedRoles, requireApproved
     );
   }
 
-  if (!user || !token) {
+  if (!user || !["admin", "surveyor"].includes(user.role) || !token) {
     const requestedPath = `${location.pathname}${location.search}${location.hash}`;
     return <Navigate to="/login" replace state={{ from: requestedPath }} />;
   }

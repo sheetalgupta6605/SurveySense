@@ -13,13 +13,14 @@ export default function FieldworkHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
+    if (!user?.role) return undefined;
     let cancelled = false;
     const path = user.role === "admin" ? "/admin/live-map/sessions" : "/surveyor/field-sessions/history";
     api.get(path).then((res) => { if (!cancelled) setSessions(res.data.filter((s) => !s.is_active)); })
       .catch((err) => { if (!cancelled) setError(extractErrorMessage(err, "Unable to load fieldwork history.")); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [user.role]);
+  }, [user?.role]);
   const selected = sessions.find((session) => session.session_id === selectedId) || null;
   return <DashboardLayout title="Fieldwork History">
     {error && <div className="alert alert-error">{error}</div>}

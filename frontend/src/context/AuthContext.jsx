@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import api from "../api/client";
+import { readAuthUser, readLoginResponse } from "../utils/authResponse";
 
 const AuthContext = createContext(null);
 
@@ -9,7 +10,7 @@ export function AuthProvider({ children }) {
     const saved = localStorage.getItem("smart_survey_user");
     if (!token || !saved) return null;
     try {
-      return JSON.parse(saved);
+      return readAuthUser(JSON.parse(saved));
     } catch {
       return null;
     }
@@ -36,9 +37,11 @@ export function AuthProvider({ children }) {
     try {
       const res = await api.get("/auth/me");
       if (sequence !== refreshSequence.current || localStorage.getItem("smart_survey_token") !== token) return null;
-      setUser(res.data);
-      localStorage.setItem("smart_survey_user", JSON.stringify(res.data));
-      return res.data;
+      const userData = readAuthUser(res.data);
+      if (!userData) throw new Error("The server returned an invalid user session.");
+      setUser(userData);
+      localStorage.setItem("smart_survey_user", JSON.stringify(userData));
+      return userData;
     } catch {
       if (sequence === refreshSequence.current && localStorage.getItem("smart_survey_token") === token) clearAuthState();
       return null;
@@ -105,11 +108,20 @@ export function AuthProvider({ children }) {
 
   const login = async (identifier, password) => {
     const res = await api.post("/auth/login", { identifier, password });
-    const { access_token, user: userData } = res.data;
-    refreshSequence.current += 1;
-    localStorage.setItem("smart_survey_token", access_token);
+    const { token, user: loginUser } = readLoginResponse(res);
+    // Invalidate an older restoration request before establishing this session.
+    const sequence = ++refreshSequence.current;
+    let userData = loginUser;
+    if (!userData) {
+      const me = await api.get("/auth/me", { headers: { Authorization: `Bearer ${token}` } });
+      userData = readAuthUser(me.data);
+    }
+    if (sequence !== refreshSequence.current) throw new Error("Login was interrupted. Please try again.");
+    if (!userData) throw new Error("Login succeeded, but the account details could not be verified. Please try again.");
+    localStorage.setItem("smart_survey_token", token);
     localStorage.setItem("smart_survey_user", JSON.stringify(userData));
     setUser(userData);
+    setLoading(false);
     return userData;
   };
 
