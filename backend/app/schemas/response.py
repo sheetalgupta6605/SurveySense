@@ -101,6 +101,7 @@ class LocationPoint(BaseModel):
 
 class FieldSessionRead(BaseModel):
     id: int
+    session_number: int
     assignment_id: int
     surveyor_id: int
     started_at: datetime

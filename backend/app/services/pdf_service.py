@@ -176,7 +176,7 @@ def build_survey_report_pdf(db: Session, survey_id: int) -> bytes:
     if not responses:
         story.append(Paragraph("No responses recorded yet.", normal))
     else:
-        rows = [["ID", "Submitted UTC", "GPS", "Location"]]
+        rows = [["Response", "Submitted UTC", "GPS", "Location"]]
         for r in responses[:15]:
             gps_str = (
                 f"{r.visit_latitude:.4f}, {r.visit_longitude:.4f}"
@@ -184,7 +184,7 @@ def build_survey_report_pdf(db: Session, survey_id: int) -> bytes:
                 else "N/A"
             )
             rows.append([
-                f"#{r.id}",
+                f"#{r.response_number}",
                 as_ist(r.submitted_at).strftime("%Y-%m-%d %H:%M IST"),
                 gps_str,
                 (r.location_description or "-")[:50],

@@ -28,6 +28,7 @@ class SurveyAssignment(Base):
     survey_id: Mapped[int] = mapped_column(ForeignKey("surveys.id", ondelete="CASCADE"), nullable=False, index=True)
     surveyor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     assigned_area: Mapped[str] = mapped_column(String(255), nullable=False)
+    session_number_counter: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     status: Mapped[AssignmentStatus] = mapped_column(
         Enum(AssignmentStatus, values_callable=lambda x: [e.value for e in x]),
         default=AssignmentStatus.NOT_STARTED,

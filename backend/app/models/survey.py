@@ -34,6 +34,7 @@ class Survey(Base):
         index=True,
     )
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    response_number_counter: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

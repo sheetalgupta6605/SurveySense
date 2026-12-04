@@ -320,7 +320,7 @@ export default function AssignmentDetailPage() {
             <div className="card" style={{ marginBottom: "16px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
-                  <strong>Active Session #{activeSession.id}</strong>
+                  <strong>Active Session #{activeSession.session_number ?? activeSession.id}</strong>
                   <div style={{ fontSize: "13px", color: "var(--text-secondary)" }}>{gpsStatus}{lastGpsAt ? ` · Last GPS: ${formatDateTime(lastGpsAt)}` : ""}</div>
                   <div style={{ fontSize: "13px", color: "var(--text-secondary)", marginTop: "4px" }}>
                     Started: {formatTime(activeSession.started_at)}
@@ -365,7 +365,7 @@ export default function AssignmentDetailPage() {
                   <tbody>
                     {sessions.map(s => (
                       <tr key={s.id}>
-                        <td>#{s.id}</td>
+                        <td>#{s.session_number ?? s.id}</td>
                         <td style={{ fontSize: "13px" }}>{formatDateTime(s.started_at)}</td>
                         <td style={{ fontSize: "13px" }}>{s.ended_at ? formatDateTime(s.ended_at) : "—"}</td>
                         <td><span className={`badge ${s.is_active ? "badge-success" : "badge-neutral"}`}>{s.is_active ? "Active" : "Ended"}</span></td>

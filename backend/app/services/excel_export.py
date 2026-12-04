@@ -165,11 +165,11 @@ def _legacy_response_workbook(db, **filters):
 
     workbook = Workbook(write_only=True)
     summary = SheetWriter(workbook, "Survey Summary", ["Survey ID", "Survey title", "Category", "Target area", "Total responses", "First response (IST)", "Last response (IST)"], summary_sample)
-    response_sheet = SheetWriter(workbook, "Responses", ["Response ID", "Survey ID", "Survey title", "Survey version", "Surveyor ID", "Surveyor name", "Assignment ID", "Assigned area", "Field session ID", "Submitted at (IST)", "Captured at (IST)", "Location description", "Photo path"] + question_headers,
+    response_sheet = SheetWriter(workbook, "Responses", ["Response Number", "Survey ID", "Survey title", "Survey version", "Surveyor ID", "Surveyor name", "Assignment ID", "Assigned area", "Field session number", "Submitted at (IST)", "Captured at (IST)", "Location description", "Photo path"] + question_headers,
                                  response_samples)
     surveyors = SheetWriter(workbook, "Surveyor Details", ["Surveyor ID", "Surveyor name", "Survey ID", "Assigned survey", "Assignment ID", "Assigned area", "Response count"], surveyor_sample)
-    locations = SheetWriter(workbook, "GPS Locations", ["Response ID", "Survey ID", "Surveyor ID", "Session ID", "Latitude", "Longitude", "GPS accuracy (m)", "Captured at (IST)", "Submitted at (IST)"])
-    tracking = SheetWriter(workbook, "Fieldwork Tracking", ["Session ID", "Assignment ID", "Surveyor ID", "Survey ID", "Start latitude", "Start longitude", "End latitude", "End longitude", "Start time (IST)", "End time (IST)", "Duration", "Distance (m)", "Route point time (IST)", "Route latitude", "Route longitude", "Route accuracy (m)"])
+    locations = SheetWriter(workbook, "GPS Locations", ["Response Number", "Survey ID", "Surveyor ID", "Session Number", "Latitude", "Longitude", "GPS accuracy (m)", "Captured at (IST)", "Submitted at (IST)"])
+    tracking = SheetWriter(workbook, "Fieldwork Tracking", ["Session Number", "Assignment ID", "Surveyor ID", "Survey ID", "Start latitude", "Start longitude", "End latitude", "End longitude", "Start time (IST)", "End time (IST)", "Duration", "Distance (m)", "Route point time (IST)", "Route latitude", "Route longitude", "Route accuracy (m)"])
     for sid, title, category, area, total, first, last in summary_query.yield_per(500):
         summary.append([sid, title, category, area, total, local_datetime(first), local_datetime(last)])
     if selected_survey and count == 0:
@@ -187,14 +187,16 @@ def _legacy_response_workbook(db, **filters):
         assignment_ids = {r.assignment_id for r in batch if r.assignment_id is not None}
         names = dict(db.query(User.id, User.full_name).filter(User.id.in_(user_ids)).all())
         areas = dict(db.query(SurveyAssignment.id, SurveyAssignment.assigned_area).filter(SurveyAssignment.id.in_(assignment_ids)).all()) if assignment_ids else {}
+        session_ids_in_batch = {r.field_session_id for r in batch if r.field_session_id is not None}
+        session_numbers = dict(db.query(FieldSession.id, FieldSession.session_number).filter(FieldSession.id.in_(session_ids_in_batch)).all()) if session_ids_in_batch else {}
         for response in batch:
             answers = {answer.question_id: answer_value(answer, options) for answer in response.answers}
             values = [answers.get(q.id) if q.survey_id == response.survey_id else None for q in questions]
-            response_sheet.append([response.id, response.survey_id, survey_names.get(response.survey_id), response.survey_version,
+            response_sheet.append([response.response_number, response.survey_id, survey_names.get(response.survey_id), response.survey_version,
                                    response.surveyor_id, names.get(response.surveyor_id), response.assignment_id, areas.get(response.assignment_id),
-                                   response.field_session_id, local_datetime(response.submitted_at), local_datetime(response.capture_timestamp),
+                                   session_numbers.get(response.field_session_id), local_datetime(response.submitted_at), local_datetime(response.capture_timestamp),
                                    response.location_description, response.photo_path] + values)
-            locations.append([response.id, response.survey_id, response.surveyor_id, response.field_session_id,
+            locations.append([response.response_number, response.survey_id, response.surveyor_id, session_numbers.get(response.field_session_id),
                               response.visit_latitude, response.visit_longitude, response.visit_accuracy,
                               local_datetime(response.capture_timestamp), local_datetime(response.submitted_at)], coordinate_columns=(4, 5))
         last_id = batch[-1].id
@@ -216,7 +218,7 @@ def _legacy_response_workbook(db, **filters):
     seen = set()
     def append_tracking(session, survey_id, point):
         duration = as_utc(session.ended_at) - as_utc(session.started_at) if session.ended_at else None
-        tracking.append([session.id, session.assignment_id, session.surveyor_id, survey_id,
+        tracking.append([session.session_number, session.assignment_id, session.surveyor_id, survey_id,
                          session.start_latitude, session.start_longitude, session.end_latitude, session.end_longitude,
                          local_datetime(session.started_at), local_datetime(session.ended_at), duration,
                          round(distances[session.id], 1) if point_counts[session.id] >= 2 else None, local_datetime(point.recorded_at) if point else None,
@@ -280,11 +282,11 @@ def build_response_workbook(db, **filters):
     sample_names = dict(db.query(User.id, User.full_name).filter(User.id.in_({r.surveyor_id for r in sample})).all()) if sample else {}
     assignment_ids = {r.assignment_id for r in sample if r.assignment_id is not None}
     sample_areas = dict(db.query(SurveyAssignment.id, SurveyAssignment.assigned_area).filter(SurveyAssignment.id.in_(assignment_ids)).all()) if assignment_ids else {}
-    samples = [(r.id, survey_names.get(r.survey_id), sample_names.get(r.surveyor_id),
+    samples = [(r.response_number, survey_names.get(r.survey_id), sample_names.get(r.surveyor_id),
                 r.location_description or sample_areas.get(r.assignment_id), local_datetime(r.submitted_at),
                 r.visit_latitude, r.visit_longitude) for r in sample]
     workbook = Workbook(write_only=True)
-    sheet = SheetWriter(workbook, " Survey Responses", ["Response ID", "Survey Title", "Surveyor Name", "Village/Location",
+    sheet = SheetWriter(workbook, " Survey Responses", ["Response Number", "Survey Title", "Surveyor Name", "Village/Location",
                         "Submission Date & Time (IST)", "GPS Latitude", "GPS Longitude"] + headers, samples)
     last_id = 0
     while True:
@@ -300,7 +302,7 @@ def build_response_workbook(db, **filters):
             for answer in response.answers:
                 if answer.question_id in question_indexes:
                     values[question_indexes[answer.question_id]] = answer_value(answer, options)
-            sheet.append([response.id, survey_names.get(response.survey_id), names.get(response.surveyor_id),
+            sheet.append([response.response_number, survey_names.get(response.survey_id), names.get(response.surveyor_id),
                           response.location_description or areas.get(response.assignment_id), local_datetime(response.submitted_at),
                           response.visit_latitude, response.visit_longitude] + values, coordinate_columns=(5, 6))
         last_id = batch[-1].id

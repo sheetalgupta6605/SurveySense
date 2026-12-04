@@ -229,6 +229,7 @@ def get_live_map_pins(
         pins.append(
             LiveSurveyorPin(
                 session_id=s.id,
+                session_number=s.session_number,
                 assignment_id=s.assignment_id,
                 survey_id=survey.id if survey else 0,
                 survey_title=survey.title if survey else "Survey",

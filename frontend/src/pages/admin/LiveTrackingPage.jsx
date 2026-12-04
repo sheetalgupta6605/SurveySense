@@ -9,6 +9,7 @@ export function SessionInformation({ session }) {
   if (!session) return <p style={{ fontSize: 13, color: "var(--text-muted)" }}>Select a fieldwork session to see its details.</p>;
   return <div className="field-session-meta">
     <strong>{session.surveyor_name}</strong>
+    <span>Session #{session.session_number ?? session.session_id}</span>
     <span>Survey: {session.survey_title}</span><span>Area: {session.assigned_area || "—"}</span>
     <span>Status: {session.is_active ? (session.online ? "Online" : "Offline / no recent GPS") : "Completed"}</span>
     <span>Last GPS: {session.last_ping_at ? formatDateTime(session.last_ping_at) : "—"}</span>
@@ -93,7 +94,7 @@ export default function LiveTrackingPage() {
       <FieldSessionMap selected={selected} liveSessions={activeSessions} focusRequest={focusRequest} />
       <div className="card"><h3>Current Activity ({activeSessions.length})</h3>
         {activeSessions.length ? <div className="field-session-list" style={{ marginTop: 12 }}>{activeSessions.map((session) => <button type="button" className="field-session-button" aria-pressed={session.session_id === selectedId} key={session.session_id} onClick={() => selectSession(session.session_id)}>
-          <strong>{session.surveyor_name}</strong><br />{session.survey_title}<br /><small>{session.assigned_area || "—"} · {session.online ? "Online" : "Offline / no recent GPS"}</small><br /><small>Last GPS: {session.last_ping_at ? formatDateTime(session.last_ping_at) : "—"}</small>
+          <strong>{session.surveyor_name}</strong> · Session #{session.session_number ?? session.session_id}<br />{session.survey_title}<br /><small>{session.assigned_area || "—"} · {session.online ? "Online" : "Offline / no recent GPS"}</small><br /><small>Last GPS: {session.last_ping_at ? formatDateTime(session.last_ping_at) : "—"}</small>
         </button>)}</div> : <p style={{ marginTop: 10 }}>No active fieldwork sessions.</p>}
         {selected?.is_active && <><hr style={{ margin: "16px 0", border: 0, borderTop: "1px solid var(--border)" }} /><SessionInformation session={selected} /></>}
       </div>
@@ -103,7 +104,7 @@ export default function LiveTrackingPage() {
       {completedSessions.length ? <div className="table-wrap" style={{ marginTop: 12 }}><table>
         <thead><tr><th>Surveyor</th><th>Survey</th><th>Started</th><th>Ended</th><th>Status</th><th>Route</th></tr></thead>
         <tbody>{completedSessions.map((session) => <Fragment key={session.session_id}><tr tabIndex={0} aria-expanded={expandedId === session.session_id} onClick={() => toggleDetails(session.session_id)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); toggleDetails(session.session_id); } }} style={{ cursor: "pointer" }}>
-          <td>{session.surveyor_name}</td><td>{session.survey_title}</td><td>{formatDateTime(session.started_at)}</td><td>{session.ended_at ? formatDateTime(session.ended_at) : "—"}</td><td><span className="badge">Completed</span></td>
+          <td>{session.surveyor_name} · Session #{session.session_number ?? session.session_id}</td><td>{session.survey_title}</td><td>{formatDateTime(session.started_at)}</td><td>{session.ended_at ? formatDateTime(session.ended_at) : "—"}</td><td><span className="badge">Completed</span></td>
           <td><button type="button" className="btn btn-secondary btn-sm" aria-pressed={selectedId === session.session_id} onClick={(event) => viewRoute(event, session.session_id)}>View Route</button></td>
         </tr>{expandedId === session.session_id && <tr><td colSpan={6}><div className="field-history-details" role="button" tabIndex={0} aria-label="Close session details" onClick={() => toggleDetails(session.session_id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleDetails(session.session_id); } }} style={{ cursor: "pointer" }}><h4>Session Details</h4><SessionInformation session={session} /></div></td></tr>}</Fragment>)}</tbody>
       </table></div> : <p style={{ marginTop: 10 }}>No completed fieldwork sessions yet.</p>}

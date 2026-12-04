@@ -27,7 +27,7 @@ export default function FieldworkHistoryPage() {
     <div className="field-tracking-grid">
       <FieldSessionMap selected={selected} />
       <div className="card"><h3>Completed Fieldwork</h3>
-        {loading ? <p>Loading fieldwork...</p> : sessions.length === 0 ? <p>No completed fieldwork sessions yet.</p> : <div className="field-session-list">{sessions.map((session) => <button type="button" className="field-session-button" aria-pressed={selectedId === session.session_id} key={session.session_id} onClick={() => setSelectedId(session.session_id)}><strong>{session.surveyor_name}</strong><br />{session.survey_title}<br /><small>{formatDateTime(session.started_at)} · {session.response_count} responses</small></button>)}</div>}
+        {loading ? <p>Loading fieldwork...</p> : sessions.length === 0 ? <p>No completed fieldwork sessions yet.</p> : <div className="field-session-list">{sessions.map((session) => <button type="button" className="field-session-button" aria-pressed={selectedId === session.session_id} key={session.session_id} onClick={() => setSelectedId(session.session_id)}><strong>{session.surveyor_name}</strong> · Session #{session.session_number ?? session.session_id}<br />{session.survey_title}<br /><small>{formatDateTime(session.started_at)} · {session.response_count} responses</small></button>)}</div>}
         <hr style={{ margin: "16px 0", border: 0, borderTop: "1px solid var(--border)" }} /><SessionInformation session={selected} />
       </div>
     </div>

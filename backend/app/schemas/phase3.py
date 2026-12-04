@@ -121,6 +121,7 @@ class LiveTrailPoint(BaseModel):
 
 class LiveSurveyorPin(BaseModel):
     session_id: int
+    session_number: int
     assignment_id: int
     survey_id: int
     survey_title: str

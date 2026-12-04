@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, Boolean, Float
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, Boolean, Float, UniqueConstraint, event, select, update
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -12,9 +12,11 @@ def utc_now() -> datetime:
 
 class Response(Base):
     __tablename__ = "responses"
+    __table_args__ = (UniqueConstraint("survey_id", "response_number", name="uq_response_survey_number"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     survey_id: Mapped[int] = mapped_column(ForeignKey("surveys.id", ondelete="RESTRICT"), nullable=False, index=True)
+    response_number: Mapped[int] = mapped_column(Integer, nullable=False)
     survey_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     assignment_id: Mapped[int | None] = mapped_column(ForeignKey("survey_assignments.id", ondelete="SET NULL"), nullable=True, index=True)
     surveyor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -49,10 +51,12 @@ class ResponseAnswer(Base):
 
 class FieldSession(Base):
     __tablename__ = "field_sessions"
+    __table_args__ = (UniqueConstraint("assignment_id", "session_number", name="uq_field_session_assignment_number"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     assignment_id: Mapped[int] = mapped_column(ForeignKey("survey_assignments.id", ondelete="CASCADE"), nullable=False, index=True)
     surveyor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_number: Mapped[int] = mapped_column(Integer, nullable=False)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     start_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -76,3 +80,23 @@ class SessionLocationPoint(Base):
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
 
     session = relationship("FieldSession", back_populates="location_history")
+
+
+def _next_number(connection, table, parent_id, counter):
+    # UPDATE locks the parent row until commit, serializing concurrent allocations.
+    connection.execute(update(table).where(table.c.id == parent_id).values({counter: table.c[counter] + 1}))
+    return connection.execute(select(table.c[counter]).where(table.c.id == parent_id)).scalar_one()
+
+
+@event.listens_for(Response, "before_insert")
+def _assign_response_number(mapper, connection, target):
+    if target.response_number is None:
+        from app.models.survey import Survey
+        target.response_number = _next_number(connection, Survey.__table__, target.survey_id, "response_number_counter")
+
+
+@event.listens_for(FieldSession, "before_insert")
+def _assign_session_number(mapper, connection, target):
+    if target.session_number is None:
+        from app.models.assignment import SurveyAssignment
+        target.session_number = _next_number(connection, SurveyAssignment.__table__, target.assignment_id, "session_number_counter")

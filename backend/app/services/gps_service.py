@@ -10,7 +10,7 @@ from app.models.assignment import SurveyAssignment
 from app.models.response import FieldSession, Response, SessionLocationPoint
 from app.models.survey import Survey
 from app.models.user import User
-from app.services.response_numbers import ranked_responses, response_numbers
+from app.services.response_numbers import response_numbers
 
 
 def distance_m(a_lat, a_lon, b_lat, b_lon):
@@ -60,13 +60,9 @@ def session_details_many(db: Session, sessions):
     for row in db.query(SessionLocationPoint).filter(SessionLocationPoint.session_id.in_(session_ids)).order_by(SessionLocationPoint.session_id, SessionLocationPoint.recorded_at, SessionLocationPoint.id):
         points_by_session[row.session_id].append(row)
     numbers = {}
-    ranked = ranked_responses(db, survey_ids)
-    rows = (db.query(Response, ranked.c.number).join(ranked, ranked.c.id == Response.id)
-            .filter(Response.field_session_id.in_(session_ids))
-            .order_by(Response.field_session_id, Response.capture_timestamp, Response.id))
-    for row, number in rows:
+    for row in db.query(Response).filter(Response.field_session_id.in_(session_ids)).order_by(Response.field_session_id, Response.capture_timestamp, Response.id):
         responses_by_session[row.field_session_id].append(row)
-        numbers[row.id] = number
+        numbers[row.id] = row.response_number
     data = (assignments, surveys, users, points_by_session, responses_by_session, numbers)
     return [session_details(db, session, preloaded=data) for session in sessions]
 
@@ -93,7 +89,7 @@ def session_details(db: Session, session: FieldSession, *, preloaded=None):
     last = points[-1] if points else None
     last_at = as_utc(last.recorded_at) if last else as_utc(session.started_at)
     return {
-        "session_id": session.id, "assignment_id": session.assignment_id,
+        "session_id": session.id, "session_number": session.session_number, "assignment_id": session.assignment_id,
         "surveyor_id": session.surveyor_id, "surveyor_name": surveyor.full_name if surveyor else "Unknown",
         "survey_id": survey.id if survey else None, "survey_title": survey.title if survey else "Survey",
         "assigned_area": assignment.assigned_area if assignment else "",
