@@ -1,5 +1,6 @@
 import base64
 import json
+import io
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from app.models.email_outbox import EmailOutbox
@@ -35,6 +36,7 @@ class BrevoEmailTest(ExcelExportTest):
         self.assertEqual(body["sender"]["email"], "sender@example.com")
         self.assertEqual(body["to"][0]["email"], "reader@example.com")
         self.assertIn("/api/v1/reports/shared/", body["textContent"])
+        self.assertIn("<html>", body["htmlContent"])
         self.assertTrue(base64.b64decode(body["attachment"][0]["content"]).startswith(b"%PDF"))
         with self.session() as db:
             self.assertEqual(db.query(EmailOutbox).filter_by(email_type="survey_report_pdf").order_by(EmailOutbox.id.desc()).first().status, "sent")
@@ -96,6 +98,38 @@ class BrevoEmailTest(ExcelExportTest):
             delivery = email_service.send_password_reset_email(db, recipient_email="reader@example.com", full_name="User", raw_token="reset-token")
             self.assertEqual(delivery.status, "sent")
         self.assertEqual(captured, ["https://api.resend.com/emails"])
+
+    def test_brevo_http_error_is_sanitized(self):
+        payload = {"code":"invalid_parameter", "message":"Sender reader@example.com rejected; api-key: test-api-key, OTP 123456, https://example.com/reset/secret"}
+        def reject(req, timeout):
+            data = io.BytesIO(json.dumps(payload).encode())
+            raise HTTPError(req.full_url, 400, "Bad Request", {}, data)
+        with patch.object(email_service.urlrequest, "urlopen", reject):
+            response = self.client.post(f"/api/v1/admin/reports/survey/{self.first_id}/email", json={"recipient_email":"reader@example.com"})
+        self.assertEqual(response.status_code, 503)
+        message = response.json()["detail"]
+        self.assertIn("HTTP 400", message)
+        self.assertIn("invalid_parameter", message)
+        self.assertIn("rejected", message)
+        for secret in ("reader@example.com", "test-api-key", "123456", "https://example.com"):
+            self.assertNotIn(secret, message)
+
+    def test_plain_text_is_safely_converted_to_html(self):
+        captured = {}
+        class Response:
+            status = 201
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self): return b'{"messageId":"provider-id"}'
+        def send(request, timeout):
+            captured.update(json.loads(request.data))
+            self.assertEqual(request.get_header("Api-key"), "test-api-key")
+            return Response()
+        with self.session() as db, patch.object(email_service.urlrequest, "urlopen", send):
+            result = email_service.send_email(db, recipient_email="reader@example.com", subject="Subject", body_text="Hello <script>alert(1)</script>", email_type="system_alert")
+            self.assertEqual(result.status, "sent")
+        self.assertIn("&lt;script&gt;", captured["htmlContent"])
+        self.assertNotIn("<script>", captured["htmlContent"])
 
     def test_missing_sender_and_malformed_success_fail(self):
         with patch.object(email_service.settings, "BREVO_FROM_EMAIL", ""):

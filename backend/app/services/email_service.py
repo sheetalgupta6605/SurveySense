@@ -1,6 +1,8 @@
 from email.message import EmailMessage
 import base64
 import json
+import html
+import re
 import socket
 from urllib import error as urlerror, request as urlrequest
 import logging
@@ -20,6 +22,36 @@ def _smtp_configured() -> bool:
     return bool(settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD)
 
 
+def _brevo_error_detail(exc, recipient_email, subject, body_text, body_html):
+    # Provider errors are untrusted and may echo request data. Keep diagnostics
+    # bounded and remove credentials, addresses, links, codes and message content.
+    code, message = "unknown", "No safe provider message available."
+    try:
+        raw = exc.read(8192)
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+        raw_code = str(data.get("code", ""))
+        if re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,79}", raw_code):
+            code = raw_code
+        raw_message = data.get("message")
+        if isinstance(raw_message, str):
+            message = raw_message[:1000]
+            for secret in (settings.BREVO_API_KEY, recipient_email, settings.BREVO_FROM_EMAIL, subject, body_text, body_html):
+                if secret and len(secret) >= 4:
+                    message = message.replace(secret, "[redacted]")
+            message = re.sub(r"https?://[^\s<>]+", "[link]", message, flags=re.I)
+            message = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[email]", message)
+            message = re.sub(r"(?i)(bearer|api[-_ ]?key)\s*[:=]?\s*[^\s,;]+", r"\1 [redacted]", message)
+            message = re.sub(r"(?i)xkeysib-[a-z0-9-]+", "[redacted]", message)
+            message = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "[redacted]", message)
+            message = re.sub(r"\b\d{4,}\b", "[redacted]", message)
+            message = re.sub(r"[\x00-\x1f\x7f]+", " ", message).strip()[:300] or "No safe provider message available."
+        if settings.BREVO_API_KEY and settings.BREVO_API_KEY in code:
+            code = "redacted"
+    except (AttributeError, TypeError, ValueError, OSError):
+        pass
+    return f"Brevo HTTP {exc.code} (code: {code}): {message}"
+
+
 def _send_via_brevo(recipient_email, subject, body_text, body_html, attachments):
     sender = settings.BREVO_FROM_EMAIL.strip()
     if not sender:
@@ -29,14 +61,13 @@ def _send_via_brevo(recipient_email, subject, body_text, body_html, attachments)
         "to": [{"email": recipient_email}],
         "subject": subject,
         "textContent": body_text,
+        "htmlContent": body_html or f"<html><body><pre style=\"white-space: pre-wrap; font-family: sans-serif;\">{html.escape(body_text)}</pre></body></html>",
     }
-    if body_html:
-        payload["htmlContent"] = body_html
     if attachments:
         payload["attachment"] = [{"name": item[0], "content": base64.b64encode(item[1]).decode("ascii")} for item in attachments]
     request = urlrequest.Request(
         "https://api.brevo.com/v3/smtp/email", data=json.dumps(payload).encode("utf-8"),
-        headers={"api-key": settings.BREVO_API_KEY, "Content-Type": "application/json", "Accept": "application/json"}, method="POST",
+        headers={"api-key": settings.BREVO_API_KEY.strip(), "Content-Type": "application/json", "Accept": "application/json"}, method="POST",
     )
     try:
         with urlrequest.urlopen(request, timeout=20) as response:
@@ -44,13 +75,7 @@ def _send_via_brevo(recipient_email, subject, body_text, body_html, attachments)
             if not 200 <= response.status < 300 or not result.get("messageId"):
                 raise ValueError("Brevo did not confirm acceptance of the email.")
     except urlerror.HTTPError as exc:
-        if exc.code in (401, 403):
-            raise ValueError("Brevo rejected the API key, sender, or account. Check the API key and verified sender.") from None
-        if exc.code == 429:
-            raise ValueError("Brevo rate limit reached. Please try again later.") from None
-        if 400 <= exc.code < 500:
-            raise ValueError("Brevo rejected the email. Check the recipient and verified sender configuration.") from None
-        raise ValueError("Brevo is temporarily unavailable. Please try again.") from None
+        raise ValueError(_brevo_error_detail(exc, recipient_email, subject, body_text, body_html)) from None
     except (urlerror.URLError, TimeoutError, socket.timeout):
         raise ValueError("Could not reach Brevo. Check the server network connection and try again.") from None
 

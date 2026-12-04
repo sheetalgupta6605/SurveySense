@@ -41,6 +41,9 @@ class VerificationDeliveryTest(unittest.TestCase):
             def starttls(self): pass
             def login(self, *args): pass
             def send_message(self, message): sent.append(message)
+        self.providers = patch.multiple(email_service.settings, BREVO_API_KEY="", RESEND_API_KEY="")
+        self.providers.start()
+        self.addCleanup(self.providers.stop)
         self.smtp = patch.object(email_service.smtplib, "SMTP", SMTP)
         self.configured = patch.object(email_service, "_smtp_configured", return_value=True)
         self.smtp.start()

@@ -9,6 +9,12 @@ from tests.test_excel_export import ExcelExportTest
 
 
 class ReportEmailTest(ExcelExportTest):
+    def setUp(self):
+        super().setUp()
+        self.providers = patch.multiple(email_service.settings, BREVO_API_KEY="", RESEND_API_KEY="")
+        self.providers.start()
+        self.addCleanup(self.providers.stop)
+
     def test_https_acceptance_attachment_and_link(self):
         captured = {}
         class Response:
