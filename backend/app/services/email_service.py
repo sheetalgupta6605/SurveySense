@@ -20,10 +20,45 @@ def _smtp_configured() -> bool:
     return bool(settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD)
 
 
-def _send_report_via_resend(recipient_email, subject, body_text, body_html, attachments):
+def _send_via_brevo(recipient_email, subject, body_text, body_html, attachments):
+    sender = settings.BREVO_FROM_EMAIL.strip()
+    if not sender:
+        raise ValueError("Brevo sender is not configured. Set BREVO_FROM_EMAIL to a verified sender.")
+    payload = {
+        "sender": {"email": sender, "name": settings.SMTP_FROM_NAME},
+        "to": [{"email": recipient_email}],
+        "subject": subject,
+        "textContent": body_text,
+    }
+    if body_html:
+        payload["htmlContent"] = body_html
+    if attachments:
+        payload["attachment"] = [{"name": item[0], "content": base64.b64encode(item[1]).decode("ascii")} for item in attachments]
+    request = urlrequest.Request(
+        "https://api.brevo.com/v3/smtp/email", data=json.dumps(payload).encode("utf-8"),
+        headers={"api-key": settings.BREVO_API_KEY, "Content-Type": "application/json", "Accept": "application/json"}, method="POST",
+    )
+    try:
+        with urlrequest.urlopen(request, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8"))
+            if not 200 <= response.status < 300 or not result.get("messageId"):
+                raise ValueError("Brevo did not confirm acceptance of the email.")
+    except urlerror.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise ValueError("Brevo rejected the API key, sender, or account. Check the API key and verified sender.") from None
+        if exc.code == 429:
+            raise ValueError("Brevo rate limit reached. Please try again later.") from None
+        if 400 <= exc.code < 500:
+            raise ValueError("Brevo rejected the email. Check the recipient and verified sender configuration.") from None
+        raise ValueError("Brevo is temporarily unavailable. Please try again.") from None
+    except (urlerror.URLError, TimeoutError, socket.timeout):
+        raise ValueError("Could not reach Brevo. Check the server network connection and try again.") from None
+
+
+def _send_via_resend(recipient_email, subject, body_text, body_html, attachments):
     sender = settings.RESEND_FROM_EMAIL.strip()
     if not sender:
-        raise ValueError("Report email sender is not configured. Set RESEND_FROM_EMAIL to a verified sender.")
+        raise ValueError("Resend sender is not configured. Set RESEND_FROM_EMAIL to a verified sender.")
     payload = {"from": sender, "to": [recipient_email], "subject": subject, "text": body_text}
     if body_html:
         payload["html"] = body_html
@@ -63,16 +98,28 @@ def send_email(
     status_val = "failed" if sensitive_verification or email_type == "survey_report_pdf" else "logged_dev"
     error_msg = None
 
-    if email_type == "survey_report_pdf" and settings.RESEND_API_KEY:
+    if settings.BREVO_API_KEY:
+        status_val = "failed"
         try:
-            _send_report_via_resend(recipient_email, subject, body_text, body_html, attachments)
+            _send_via_brevo(recipient_email, subject, body_text, body_html, attachments)
             status_val = "sent"
         except ValueError as exc:
             error_msg = str(exc)
-            logger.warning("Report email provider rejected delivery: %s", error_msg)
+            logger.warning("Brevo email delivery failed | type=%s | reason=%s", email_type, error_msg)
+        except Exception:
+            error_msg = "Brevo returned an unexpected response. Please try again."
+            logger.error("Brevo email delivery failed | type=%s", email_type)
+    elif settings.RESEND_API_KEY:
+        status_val = "failed"
+        try:
+            _send_via_resend(recipient_email, subject, body_text, body_html, attachments)
+            status_val = "sent"
+        except ValueError as exc:
+            error_msg = str(exc)
+            logger.warning("Resend email delivery failed | type=%s | reason=%s", email_type, error_msg)
         except Exception:
             error_msg = "Email provider returned an unexpected response. Please try again."
-            logger.exception("Report email provider failed")
+            logger.error("Resend email delivery failed | type=%s", email_type)
     elif _smtp_configured():
         try:
             msg = EmailMessage()

@@ -29,7 +29,7 @@ def create_notification(
     user = db.query(User).filter(User.id == user_id).first()
 
     if also_email and user and user.email:
-        send_email(
+        delivery = send_email(
             db,
             recipient_email=user.email,
             subject=f"[Smart Survey] {title}",
@@ -37,7 +37,7 @@ def create_notification(
             email_type=notification_type.value,
             dev_metadata={"entity_type": entity_type, "entity_id": entity_id},
         )
-        email_sent = True
+        email_sent = delivery.status == "sent"
 
     if also_sms and user and user.phone_number:
         # Optional SMS channel hook (logged in dev / ready for Twilio/SNS gateway)

@@ -141,6 +141,9 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = ""
     GOOGLE_TOKEN_ENCRYPTION_KEY: str = ""
 
+    BREVO_API_KEY: str = ""
+    BREVO_FROM_EMAIL: str = ""
+
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = ""
 
