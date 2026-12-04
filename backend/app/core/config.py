@@ -134,11 +134,15 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
     FRONTEND_URL: str = "http://localhost:5173"
+    BACKEND_PUBLIC_URL: str = ""
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""
     GOOGLE_REDIRECT_URI: str = ""
     GOOGLE_TOKEN_ENCRYPTION_KEY: str = ""
+
+    RESEND_API_KEY: str = ""
+    RESEND_FROM_EMAIL: str = ""
 
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587

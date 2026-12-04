@@ -15,6 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import api, { BACKEND_ORIGIN, extractErrorMessage } from "../../api/client";
+import { resolvePublicApiUrl } from "../../api/apiBaseUrl";
 import DashboardLayout from "../../components/DashboardLayout";
 import { useAutoDismiss } from "../../hooks/useAutoDismiss";
 import { useAuth } from "../../context/AuthContext";
@@ -119,7 +120,7 @@ export default function AnalyticsReportsPage() {
     setBusyPdf(true); setErr(""); setMsg("");
     try {
       const res = await api.post(`/admin/reports/survey/${selectedSurveyId}/share`);
-      const fullUrl = `${BACKEND_ORIGIN || window.location.origin}${res.data.share_url}`;
+      const fullUrl = resolvePublicApiUrl(res.data.share_url, api.defaults.baseURL, BACKEND_ORIGIN, window.location.origin);
       clearTimeout(shareTimer.current);
       setShareUrl(fullUrl);
       shareTimer.current = setTimeout(() => setShareUrl(""), 10000);

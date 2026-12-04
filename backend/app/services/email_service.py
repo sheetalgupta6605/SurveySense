@@ -1,4 +1,8 @@
 from email.message import EmailMessage
+import base64
+import json
+import socket
+from urllib import error as urlerror, request as urlrequest
 import logging
 import smtplib
 from typing import Optional
@@ -16,6 +20,34 @@ def _smtp_configured() -> bool:
     return bool(settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD)
 
 
+def _send_report_via_resend(recipient_email, subject, body_text, body_html, attachments):
+    sender = settings.RESEND_FROM_EMAIL.strip()
+    if not sender:
+        raise ValueError("Report email sender is not configured. Set RESEND_FROM_EMAIL to a verified sender.")
+    payload = {"from": sender, "to": [recipient_email], "subject": subject, "text": body_text}
+    if body_html:
+        payload["html"] = body_html
+    if attachments:
+        payload["attachments"] = [{"filename": item[0], "content": base64.b64encode(item[1]).decode("ascii")} for item in attachments]
+    request = urlrequest.Request("https://api.resend.com/emails", data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}", "Content-Type": "application/json"}, method="POST")
+    try:
+        with urlrequest.urlopen(request, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8"))
+            if not 200 <= response.status < 300 or not result.get("id"):
+                raise ValueError("Email provider did not confirm acceptance.")
+    except urlerror.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise ValueError("Email provider rejected the API key or sender. Check the key and verified sender domain.") from None
+        if exc.code == 429:
+            raise ValueError("Email provider rate limit reached. Please try again later.") from None
+        if 400 <= exc.code < 500:
+            raise ValueError("Email provider rejected the recipient or message. Check the address and verified sender.") from None
+        raise ValueError("Email provider is temporarily unavailable. Please try again.") from None
+    except (urlerror.URLError, TimeoutError, socket.timeout):
+        raise ValueError("Could not reach the email provider. Check the server network connection and try again.") from None
+
+
 def send_email(
     db: Session,
     *,
@@ -25,12 +57,23 @@ def send_email(
     body_html: Optional[str] = None,
     email_type: str,
     dev_metadata: Optional[dict] = None,
+    attachments: Optional[list[tuple[str, bytes, str]]] = None,
 ) -> EmailOutbox:
     sensitive_verification = email_type in {"email_verification", "admin_invitation", "admin_password_changed", "password_reset"}
-    status_val = "failed" if sensitive_verification else "logged_dev"
+    status_val = "failed" if sensitive_verification or email_type == "survey_report_pdf" else "logged_dev"
     error_msg = None
 
-    if _smtp_configured():
+    if email_type == "survey_report_pdf" and settings.RESEND_API_KEY:
+        try:
+            _send_report_via_resend(recipient_email, subject, body_text, body_html, attachments)
+            status_val = "sent"
+        except ValueError as exc:
+            error_msg = str(exc)
+            logger.warning("Report email provider rejected delivery: %s", error_msg)
+        except Exception:
+            error_msg = "Email provider returned an unexpected response. Please try again."
+            logger.exception("Report email provider failed")
+    elif _smtp_configured():
         try:
             msg = EmailMessage()
             msg["Subject"] = subject
@@ -39,30 +82,36 @@ def send_email(
             msg.set_content(body_text)
             if body_html:
                 msg.add_alternative(body_html, subtype="html")
-
+            for filename, content, mime_type in attachments or []:
+                maintype, subtype = mime_type.split("/", 1)
+                msg.add_attachment(content, maintype=maintype, subtype=subtype, filename=filename)
             with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
                 if settings.SMTP_USE_TLS:
                     server.ehlo()
                     server.starttls()
                     server.ehlo()
                 server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-                server.send_message(msg)
+                refused = server.send_message(msg)
+                if refused:
+                    raise smtplib.SMTPRecipientsRefused(refused)
             status_val = "sent"
-            logger.info("Email sent via SMTP to %s | type=%s | subject=%s", recipient_email, email_type, subject)
+            logger.info("Email accepted via SMTP | type=%s", email_type)
         except Exception as exc:
-            logger.error("SMTP delivery FAILED for %s: %s", recipient_email, exc, exc_info=True)
+            logger.error("SMTP delivery failed | type=%s | error=%s", email_type, type(exc).__name__)
             status_val = "failed"
-            error_msg = str(exc)
+            if email_type == "survey_report_pdf":
+                if isinstance(exc, smtplib.SMTPAuthenticationError):
+                    error_msg = "Email server authentication failed. Check the SMTP settings."
+                elif isinstance(exc, smtplib.SMTPRecipientsRefused):
+                    error_msg = "The email server rejected the recipient address."
+                else:
+                    error_msg = "Could not send through the email server. Check its connection and configuration."
+            else:
+                error_msg = str(exc)
     else:
-        if sensitive_verification:
-            error_msg = "SMTP is not configured."
-        logger.info(
-            "[DEV EMAIL OUTBOX — SMTP not configured] To: %s | Type: %s | Subject: %s | Meta: %s",
-            recipient_email,
-            email_type,
-            subject,
-            None if sensitive_verification else dev_metadata,
-        )
+        if sensitive_verification or email_type == "survey_report_pdf":
+            error_msg = "Email delivery is not configured. Configure an email provider and try again."
+        logger.info("Email delivery not configured | type=%s", email_type)
 
     outbox = EmailOutbox(
         recipient_email=recipient_email,

@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -267,23 +268,26 @@ def email_survey_pdf_report(
     if not survey:
         raise HTTPException(status_code=404, detail="Survey not found.")
 
-    # Validate PDF builds cleanly before emailing
-    _ = build_survey_report_pdf(db, survey_id)
+    pdf_bytes = build_survey_report_pdf(db, survey_id)
     token = _create_share_token(survey_id)
-    share_url = f"{settings.FRONTEND_URL}/api/v1/reports/shared/{token}"
+    backend_url = (settings.BACKEND_PUBLIC_URL or os.environ.get("RENDER_EXTERNAL_URL") or "http://127.0.0.1:8000").rstrip("/")
+    share_url = f"{backend_url}/api/v1/reports/shared/{token}"
     body = (
         f"{payload.message or 'Please find the Smart Survey PDF report below.'}\n\n"
         f"Survey: {survey.title}\n"
         f"PDF Report Link (valid 7 days): {share_url}\n"
     )
-    send_email(
+    delivery = send_email(
         db,
         recipient_email=str(payload.recipient_email),
         subject=f"Smart Survey PDF Report: {survey.title}",
         body_text=body,
         email_type="survey_report_pdf",
-        dev_metadata={"survey_id": survey_id, "share_url": share_url},
+        dev_metadata={"survey_id": survey_id},
+        attachments=[(f"survey_{survey_id}_report.pdf", pdf_bytes, "application/pdf")],
     )
+    if delivery.status != "sent":
+        raise HTTPException(status_code=503, detail=delivery.error_message or "Email provider did not accept the report. Please try again.")
     log_activity(
         db,
         actor_id=user.id,
@@ -292,4 +296,4 @@ def email_survey_pdf_report(
         entity_id=survey_id,
         description=f"Emailed PDF report for '{survey.title}' to {payload.recipient_email}.",
     )
-    return {"message": f"PDF report sent to {payload.recipient_email}.", "share_url": f"/api/v1/reports/shared/{token}"}
+    return {"message": f"PDF report accepted by the email provider for {payload.recipient_email}.", "share_url": f"/api/v1/reports/shared/{token}"}
